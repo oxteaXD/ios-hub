@@ -431,10 +431,13 @@ final class HubUITests: XCTestCase {
 
     /// EhPanda 的列表里，已收藏的画廊封面上垂着一条黄色书签。
     ///
-    /// 收藏状态只有登录之后的列表页里才有，所以这里用调试构建里的测试页面（`HubProbe`）：
-    /// 先拿一小段照着站点列表页写的页面过一遍解析，确认收藏标记被记了下来；
+    /// 收藏状态只有登录之后才有，所以这里用调试构建里的测试页面（`HubProbe`）：
+    /// 先拿两小段照着站点列表页写的页面过一遍解析，确认带收藏标记的被记了下来、没标记的不会被记上、
+    /// 记下的收藏在不带标记的页面（排行榜就是）里再遇到也不会被抹掉、明确取消之后去得掉、记录存得进本机；
     /// 再摆出几个假画廊（行样式和网格样式各两个，一个已收藏、一个没有），确认书签只出现在已收藏的封面上、
-    /// 关掉书签的那一片里不出现（收藏夹页就是这样）、收藏状态变了之后书签跟着换。
+    /// 关掉书签的那一片里不出现（收藏夹页就是这样）；
+    /// 然后照「从首页点进排行榜再返回」走一遍：推入的页面里遇到不带标记的页面，那里和返回之后书签都还在；
+    /// 最后确认收藏状态变了之后书签跟着换。
     /// 书签长什么样测试看不到，只能确认它在不在、在哪里。
     @MainActor
     func testEhPandaFavoriteRibbonFollowsFavoriteState() throws {
@@ -448,8 +451,16 @@ final class HubUITests: XCTestCase {
             "没有打开收藏书签的测试页面，或者它没有准备好"
         )
         print("HUBUI|EhPanda 收藏书签|\(selfCheck.exists ? selfCheck.label : "读不到自检结果")")
-        XCTAssertTrue(selfCheck.label.contains("记上了=是"), "解析列表页时，带收藏标记的那一行没有被记成已收藏")
-        XCTAssertTrue(selfCheck.label.contains("去掉了=是"), "解析列表页时，不带收藏标记的那一行没有被记成没收藏")
+        XCTAssertTrue(selfCheck.label.contains("带标记的记上了=是"), "解析列表页时，带收藏标记的那一行没有被记成已收藏")
+        XCTAssertTrue(selfCheck.label.contains("没标记的没被记上=是"), "解析列表页时，不带收藏标记的那一行被记成了已收藏")
+        XCTAssertTrue(
+            selfCheck.label.contains("再遇到不带标记的页面没被抹掉=是"),
+            "已经记下的收藏，在不带收藏标记的页面（比如排行榜）里再遇到之后被抹掉了"
+        )
+        XCTAssertTrue(selfCheck.label.contains("明确取消之后去掉了=是"), "明确知道取消了收藏之后，记下的收藏没有去掉")
+        XCTAssertTrue(selfCheck.label.contains("记下的重新读得出来=是"), "记下的收藏没有存进本机，或者存了读不回来")
+        XCTAssertTrue(selfCheck.label.contains("去掉的读不到了=是"), "去掉的收藏还留在本机的存储里")
+        XCTAssertTrue(selfCheck.label.contains("全部忘掉之后是空的=是"), "清掉全部记录之后，本机的存储里还有东西")
 
         func ribbon(_ gid: String) -> XCUIElement {
             element("hub.favorite.\(gid)", in: app)
@@ -465,6 +476,33 @@ final class HubUITests: XCTestCase {
                 + "网格样式 \(describe(ribbon("9000003").frame))；屏幕 \(describe(app.frame))"
         )
         print("HUBUI|EhPanda 收藏书签|已收藏的有书签，没收藏的没有，关掉书签的那一片里没有")
+
+        // 照「从首页点进排行榜再返回」走一遍。推入的页面一出现，就会遇到这几个画廊不带收藏标记的页面。
+        element("probe.favorite.push", in: app).tap()
+        let secondState = element("probe.favorite.secondState", in: app)
+        XCTAssertTrue(
+            waitUntil(timeout: 20) { secondState.exists && secondState.label == "已载入" },
+            "点「进二级页面」之后没有打开二级页面"
+        )
+        // 首页不在界面上了，下面找到的书签才是二级页面上的那几个。
+        XCTAssertTrue(waitUntil(timeout: 10) { !state.exists }, "二级页面推入之后，首页应当不在界面上了")
+        XCTAssertTrue(ribbon("9000001").exists, "进了二级页面，行样式里已收藏的画廊没有书签了")
+        XCTAssertTrue(ribbon("9000003").exists, "进了二级页面，网格样式里已收藏的画廊没有书签了")
+        XCTAssertFalse(ribbon("9000004").exists, "二级页面里没收藏的画廊，封面上不应该有书签")
+        print("HUBUI|EhPanda 收藏书签|进二级页面（那里遇到的页面不带收藏标记）：已收藏的书签还在")
+
+        // 从屏幕左边缘右滑返回；模拟器没认出这一下的话，再点导航栏上的返回按钮。
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 3, dy: 0))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
+        if !waitUntil(timeout: 10, { state.exists }) {
+            app.navigationBars.buttons.firstMatch.tap()
+        }
+        XCTAssertTrue(waitUntil(timeout: 15) { state.exists }, "从二级页面没能返回首页")
+        settle(1)
+        XCTAssertTrue(ribbon("9000001").exists, "从二级页面返回之后，首页上行样式的书签没了")
+        XCTAssertTrue(ribbon("9000003").exists, "从二级页面返回之后，首页上网格样式的书签没了")
+        XCTAssertFalse(ribbon("9000002").exists, "从二级页面返回之后，没收藏的画廊上多出了书签")
+        print("HUBUI|EhPanda 收藏书签|从二级页面返回首页：书签还在")
 
         // 对调前两个画廊的收藏状态：书签应当从甲换到乙上（在详情页收藏、取消收藏之后，列表靠的就是这个）。
         element("probe.favorite.swap", in: app).tap()

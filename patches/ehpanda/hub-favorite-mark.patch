@@ -94,6 +94,28 @@ index 874c1da..5265594 100644
              if showsRichInformation {
                  Text(gallery.displayTitle(prefersJapanese: setting.displayJapaneseTitle))
                      .font(coverStyle == .homeCompact ? .footnote.bold() : .subheadline.bold())
+diff --git a/AppPackage/Sources/NetworkingFeature/Request+Account.swift b/AppPackage/Sources/NetworkingFeature/Request+Account.swift
+index 9d1dca9..4af9b6c 100644
+--- a/AppPackage/Sources/NetworkingFeature/Request+Account.swift
++++ b/AppPackage/Sources/NetworkingFeature/Request+Account.swift
+@@ -447,6 +447,8 @@ public struct FavorGalleryRequest: Request {
+         request.setURLEncodedContentType()
+ 
+         _ = try await fetch(request, in: urlSession)
++        // [Hub] 收藏成功，记下来：列表封面上的黄色书签跟着出现（见 HubFavorites）。
++        HubFavorites.note(gid: gid, isFavorited: true)
+     }
+ }
+ 
+@@ -477,6 +479,8 @@ public struct UnfavorGalleryRequest: Request {
+         request.setURLEncodedContentType()
+ 
+         _ = try await fetch(request, in: urlSession)
++        // [Hub] 取消收藏成功，记下来：列表封面上的黄色书签跟着消失（见 HubFavorites）。
++        HubFavorites.note(gid: gid, isFavorited: false)
+     }
+ }
+ 
 diff --git a/AppPackage/Sources/ParserFeature/Parser+Detail.swift b/AppPackage/Sources/ParserFeature/Parser+Detail.swift
 index 6c779a5..39c8d1f 100644
 --- a/AppPackage/Sources/ParserFeature/Parser+Detail.swift
@@ -133,3 +155,25 @@ index 6f2990c..59b316b 100644
  
              VStack(alignment: .leading) {
                  // The same title every other gallery list shows, so the Japanese titles setting applies here too.
+diff --git a/AppPackage/Sources/SettingFeature/SettingReducer+Body.swift b/AppPackage/Sources/SettingFeature/SettingReducer+Body.swift
+index 76d8650..6c86787 100644
+--- a/AppPackage/Sources/SettingFeature/SettingReducer+Body.swift
++++ b/AppPackage/Sources/SettingFeature/SettingReducer+Body.swift
+@@ -231,6 +231,8 @@ extension SettingReducer {
+             // the post-login setup.
+             case .path(.element(id: _, action: .login(.loginDone))):
+                 return .merge(
++                    // [Hub] 登录之后可能已经换了账号，以前记下的收藏不能留着（见 HubFavorites）。
++                    .run(operation: { _ in HubFavorites.forgetAll() }),
+                     .run(operation: { _ in cookieClient.removeYay() }),
+                     .run(operation: { _ in cookieClient.syncExCookies() }),
+                     .run(operation: { _ in cookieClient.fulfillAnotherHostField() }),
+@@ -244,6 +246,8 @@ extension SettingReducer {
+                 state.$user.withLock({ $0 = User() })
+                 return .merge(
+                     .run(operation: { _ in cookieClient.clearAll() }),
++                    // [Hub] 退出登录：记下的收藏属于这个账号，一起清掉（见 HubFavorites）。
++                    .run(operation: { _ in HubFavorites.forgetAll() }),
+                     .run(operation: { _ in await libraryClient.removeAllCachedImages() }),
+                     .run { _ in logger.notice("Logged out.") }
+                 )
