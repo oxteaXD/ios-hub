@@ -35,7 +35,7 @@ protocol BikaService {
     func comments(comicID: String, page: Int) async throws -> (top: [BikaComment], page: BikaPage<BikaComment>)
 }
 
-/// 真的去请求哔咔服务器的那一份。路径和参数照上游客户端的各个请求类来。
+/// 真的去请求哔咔服务器的那一份。路径和参数照上游客户端（开源的 Pica，见 `BikaAPI` 的说明）的各个请求类来。
 struct BikaLiveService: BikaService {
     private let client = BikaClient.shared
 

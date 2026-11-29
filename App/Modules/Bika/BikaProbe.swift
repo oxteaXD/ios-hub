@@ -1,10 +1,9 @@
 #if DEBUG
 import Foundation
-import ObjectiveC
 import SwiftUI
 
 // 只在调试构建里有：给界面测试用的假接口和自检。真的接口要登录，云端测不了，
-// 所以用一份假数据把「登录 → 首页 → 列表 → 详情 → 阅读」走一遍；请求签名则拿上游的实现来对。
+// 所以用一份假数据把「登录 → 首页 → 列表 → 详情 → 阅读」走一遍；请求签名则拿几组固定的输入，和记下的答案对。
 // 入口在 `HubProbe`（启动参数 `-hub.probe bikaFlow` / `bikaSignature`）。
 
 enum BikaProbe {
@@ -184,10 +183,46 @@ final class BikaMockService: BikaService {
 // MARK: - 请求签名的自检
 
 enum BikaSignatureCheck {
-    /// 让上游的 Objective-C 实现和这里的 Swift 实现各算一遍请求头，逐项比较。返回一句给界面测试读的结论。
+    /// 一组固定的输入和它的答案。`moment` 带着小数，连同「时间四舍五入成整数秒」这一步一起对。
+    private struct Answer {
+        let path: String
+        let method: String
+        let moment: TimeInterval
+        let nonce: String
+        let channel: String
+        let imageQuality: String
+        let token: String?
+        let time: String
+        let signature: String
+    }
+
+    private static let answers = [
+        Answer(
+            path: "auth/sign-in", method: "POST", moment: 1_700_000_000.4,
+            nonce: "0123456789abcdef0123456789abcdef", channel: "1", imageQuality: "original", token: nil,
+            time: "1700000000",
+            signature: "76ee79364bce0cbac8a3315df284361ed7ac4279060d9095294e298f8b711fe8"
+        ),
+        Answer(
+            path: "comics?page=2&s=ld&c=%E5%85%A8%E5%BD%A9", method: "GET", moment: 1_700_001_000.6,
+            nonce: "fedcba9876543210fedcba9876543210", channel: "2", imageQuality: "high", token: "probe-token",
+            time: "1700001001",
+            signature: "cbe72f214a7e578740f8fb8c17d281a17dac555f02de46ba600d16c7d7610597"
+        ),
+        Answer(
+            path: "comics/5822a6e3ad7ede654696e482/order/1/pages?page=3", method: "GET", moment: 1_700_002_000.25,
+            nonce: "00112233445566778899aabbccddeeff", channel: "3", imageQuality: "low", token: "probe-token",
+            time: "1700002000",
+            signature: "9a9a21fe31a860b6e4aacf6c0c523f1bbe48a871204085a323f275db90e86eb6"
+        ),
+    ]
+
+    /// 拿几组固定的输入算请求头，和记下的答案逐项比较。返回一句给界面测试读的结论。
     ///
-    /// 上游的实现在 PicaKit 里（`+[PCRequest headerWithUrl:method:time:]`），所以要先把它载入。
-    /// 随机串由上游生成，这边拿同一个随机串、同一个时间再算；两边都算对的话，包括签名在内的每一项都应当一样。
+    /// 答案的来历：上游客户端的代码还在安装包里的时候，拿它的实现和这里的实现对同样的输入各算一遍，
+    /// 包括签名在内每一项都一样（2026-11-27）。它去掉之后没有东西可对了，就把同一个算法用 Python 标准库
+    /// 算出来的签名记在这里，请求头的其余各项照当时对过的样子另写一份。
+    /// 以后这里的实现要是被改动了，算出来的就对不上这几组答案。
     static func run() -> String {
         var lines: [String] = []
 
@@ -197,52 +232,44 @@ enum BikaSignatureCheck {
         lines.append("文字编码和系统的一样：\(BikaAPI.encode(sample) == system ? "是" : "否")")
 
         // 二、请求头。
-        let selector = NSSelectorFromString("headerWithUrl:method:time:")
-        guard let frameworks = Bundle.main.privateFrameworksURL,
-              let bundle = Bundle(url: frameworks.appendingPathComponent("PicaKit.framework")),
-              bundle.load(),
-              let requestClass = NSClassFromString("PCRequest"),
-              let method = class_getClassMethod(requestClass, selector)
-        else {
-            lines.append("请求头：没能载入上游的实现，没法对")
-            return lines.joined(separator: "；")
-        }
-        typealias HeaderFunction = @convention(c) (AnyClass, Selector, NSString, NSString, NSDate) -> NSDictionary
-        let function = unsafeBitCast(method_getImplementation(method), to: HeaderFunction.self)
-
-        let cases: [(path: String, method: String, fraction: Double)] = [
-            ("auth/sign-in", "POST", 0.4),
-            ("comics?page=2&s=ld&c=" + BikaAPI.encode("全彩"), "GET", 0.6),
-            ("comics/5822a6e3ad7ede654696e482/order/1/pages?page=3", "GET", 0.5),
-        ]
         var mismatches: [String] = []
-        for (index, item) in cases.enumerated() {
-            // 带上小数，连同「时间四舍五入成整数秒」这一步一起对。
-            let date = Date(timeIntervalSince1970: 1_700_000_000 + Double(index) * 1000 + item.fraction)
-            let upstream = function(
-                requestClass, selector, item.path as NSString, item.method as NSString, date as NSDate
-            ) as? [String: String]
-            guard let upstream, let nonce = upstream["nonce"] else {
-                mismatches.append("第 \(index + 1) 组上游没有给出请求头")
-                continue
-            }
-            // 分流和登录令牌上游是自己从偏好设置里读的，这边读同样的值。
-            let channel = UserDefaults.standard.string(forKey: "PC_API_CHANNEL") ?? "1"
-            let token = UserDefaults.standard.string(forKey: "PC_AUTHORIZATION_TOKEN")
+        for (index, answer) in answers.enumerated() {
             let mine = BikaAPI.headers(
-                path: item.path, method: item.method, time: date, nonce: nonce,
-                channel: channel, imageQuality: "original", token: token
+                path: answer.path, method: answer.method, time: Date(timeIntervalSince1970: answer.moment),
+                nonce: answer.nonce, channel: answer.channel, imageQuality: answer.imageQuality, token: answer.token
             )
-            // 设备标识两边各自随机生成，不比。只报是哪一项不一样，不把值写出来。
-            let names = Set(upstream.keys).union(mine.keys).subtracting(["app-uuid"])
-            for name in names.sorted() where upstream[name] != mine[name] {
+            var expected = [
+                "api-key": "C69BAF41DA5ABD1FFEDC6D2FEA56B",
+                "accept": "application/vnd.picacomic.com.v1+json",
+                "app-channel": answer.channel,
+                "time": answer.time,
+                "nonce": answer.nonce,
+                "signature": answer.signature,
+                "app-version": "2.2.1.3.3.4",
+                "app-platform": "android",
+                "app-build-version": "45",
+                "Content-Type": "application/json; charset=UTF-8",
+                "User-Agent": "okhttp/3.8.1",
+                "image-quality": answer.imageQuality,
+                "accept-encoding": "gzip",
+            ]
+            if let token = answer.token {
+                expected["authorization"] = token
+            }
+            // 设备标识每次启动随机生成，只看它在不在。
+            if mine["app-uuid"]?.isEmpty != false {
+                mismatches.append("第 \(index + 1) 组没有 app-uuid")
+            }
+            // 只报是哪一项不一样，不把值写出来。
+            let names = Set(expected.keys).union(mine.keys).subtracting(["app-uuid"])
+            for name in names.sorted() where expected[name] != mine[name] {
                 mismatches.append("第 \(index + 1) 组的 \(name)")
             }
         }
         if mismatches.isEmpty {
-            lines.append("请求头和上游算出来的：\(cases.count) 组全部一样（含签名）")
+            lines.append("请求头和记下的答案：\(answers.count) 组全部一样（含签名）")
         } else {
-            lines.append("请求头和上游不一样的地方：" + mismatches.joined(separator: "、"))
+            lines.append("请求头和记下的答案不一样的地方：" + mismatches.joined(separator: "、"))
         }
         return lines.joined(separator: "；")
     }

@@ -256,7 +256,7 @@ struct BikaSettingsView: View {
                 }
                 .accessibilityIdentifier("bika.settings.signOut")
             } footer: {
-                Text("这一套界面是新写的，功能还没有旧版全：聊天室、游戏区、下载、发评论、横向翻页这些暂时没有。需要的时候，回到启动页打开那本旧版的 Pica，两边用的是同一个登录状态。")
+                Text("还没有做的功能：注册、聊天室、游戏区、下载、发评论、横向翻页、图片放大。")
             }
         }
         .navigationTitle("设置")
@@ -266,7 +266,7 @@ struct BikaSettingsView: View {
                 session.signOut()
             }
         } message: {
-            Text("旧版的 Pica 也会一起退出。")
+            Text("退出之后要重新输入账号和密码。")
         }
     }
 

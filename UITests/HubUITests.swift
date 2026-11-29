@@ -196,235 +196,38 @@ final class HubUITests: XCTestCase {
         XCTAssertTrue(pixivRotatedBack, "再次进入 Pixiv 后，界面应该转回竖屏")
     }
 
-    /// UIKit 写的整屏横向翻页（Pica 的排行榜页和横向阅读）同样让出了左侧一条，用的是 `HubEdgeBackGuard`。
-    /// 这些页面要登录才进得去，所以同样是在调试构建里结构相同的测试页面上验证。
+    /// 哔咔是启动页上的第三本书，界面是这里自己写的（早先那本整个搬来的 Pica 已经去掉）。
+    /// 从启动页进去，没登录时停在它的登录页；回到启动页再进去，登录页还在。
+    ///
+    /// 这里不登录：登录之后看到的是站点内容，公开的构建记录里也不能用真的账号。
+    /// 登录之后的流程由 `testBikaFlowWithFakeData` 用假数据走。
     @MainActor
-    func testEdgeBackGuardOnUIKitPager() throws {
-        // 先看不装让出区域的对照页面：确认测试页面本身能翻页，并记下系统原本的行为。
-        let bare = makeApp(["-hub.autoEnterLastModule", "NO", "-hub.probe", "uikitPagerWithoutGuard"])
-        bare.launch()
-        let barePage = element("probe.page", in: bare)
-        XCTAssertTrue(barePage.waitForExistence(timeout: 60), "没有打开 UIKit 的翻页测试页面（对照）")
-        settle(2)
-        XCTAssertTrue(
-            dragAcrossPager(in: bare, from: 0.8, to: 0.15, until: barePage, shows: "2"),
-            "对照页面：从页面中间向左滑，没有翻到第 2 页"
-        )
-        for pointsFromLeft in [CGFloat(30), CGFloat(3)] {
-            guard barePage.exists else { break }
-            if barePage.label != "2" {
-                guard dragAcrossPager(in: bare, from: 0.8, to: 0.15, until: barePage, shows: "2") else { break }
-            }
-            dragRightAcrossPager(in: bare, pointsFromLeft: pointsFromLeft)
-            settle(3)
-            let outcome: String
-            if !barePage.exists {
-                outcome = "返回了上一级"
-            } else if barePage.label == "1" {
-                outcome = "翻回了第 1 页"
-            } else {
-                outcome = "没有翻页，也没有返回"
-            }
-            print("HUBUI|UIKit 翻页左侧让出区域|对照（不装让出区域）从距左边缘 \(Int(pointsFromLeft)) 点处右滑：\(outcome)")
-        }
-        bare.terminate()
-        settle(3)
-
-        // 再看装了让出区域的页面。
-        let app = makeApp(["-hub.autoEnterLastModule", "NO", "-hub.probe", "uikitPagerEdgeGuard"])
-        app.launch()
-
-        let page = element("probe.page", in: app)
-        let taps = element("probe.imageTaps", in: app)
-        let middle = element("probe.middle", in: app)
-        let root = element("probe.root", in: app)
-        XCTAssertTrue(page.waitForExistence(timeout: 60), "没有打开 UIKit 的翻页测试页面")
-        // 页面刚出来时界面还没稳下来，模拟器卡的时候这时去读内容会超时，所以先等一等。
-        settle(3)
-        XCTAssertEqual(page.label, "1")
-
-        // 在让出区域以外，翻页照常。
-        XCTAssertTrue(
-            dragAcrossPager(in: app, from: 0.8, to: 0.15, until: page, shows: "2"),
-            "装了让出区域之后，从页面中间向左滑，没有翻到第 2 页"
-        )
-        XCTAssertTrue(
-            dragAcrossPager(in: app, from: 0.4, to: 0.95, until: page, shows: "1"),
-            "装了让出区域之后，从页面中间向右滑，没有翻回第 1 页"
-        )
-        XCTAssertTrue(
-            dragAcrossPager(in: app, from: 0.8, to: 0.15, until: page, shows: "2"),
-            "装了让出区域之后，第二次向左滑，没有翻到第 2 页"
-        )
-
-        // 轻点不受影响：让出区域里的轻点照样落在页面上。
-        pagerPoint(in: app, pointsFromLeft: 22).tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { taps.label == "1" }, "轻点让出区域，页面没有收到这次点击")
-        pagerPoint(in: app, pointsFromLeft: 200).tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { taps.label == "2" }, "轻点让出区域以外，页面没有收到这次点击")
-        XCTAssertEqual(page.label, "2", "轻点不应该翻页")
-
-        // 从让出区域里向左滑：既不翻页，也不返回。
-        let stripPoint = pagerPoint(in: app, pointsFromLeft: 30)
-        stripPoint.press(forDuration: 0.05, thenDragTo: pagerPoint(in: app, pointsFromLeft: 2))
-        settle(2)
-        XCTAssertTrue(page.exists, "从让出区域里向左滑，不应该返回")
-        XCTAssertEqual(page.label, "2", "从让出区域里向左滑，不应该翻页")
-
-        // 从让出区域里向右滑：返回上一级，而且恰好一级（停在中间页，不是首页）。
-        dragRightAcrossPager(in: app, pointsFromLeft: 30)
-        XCTAssertTrue(waitUntil(timeout: 10) { !page.exists }, "从左侧让出的区域向右滑，没有返回上一级")
-        XCTAssertTrue(middle.waitForExistence(timeout: 10), "从让出区域右滑之后，没有停在上一级页面")
-        XCTAssertFalse(root.exists, "从让出区域右滑一次，多返回了一级")
-        print("HUBUI|UIKit 翻页左侧让出区域|从让出区域里（距左边缘 30 点）右滑：返回了上一级，恰好一级")
-        app.terminate()
-        settle(3)
-
-        // 贴着屏幕最左边缘向右滑：系统自己的右滑返回照常，同样恰好返回一级（宿主加的返回不会再叠一次）。
-        let edgeApp = makeApp(["-hub.autoEnterLastModule", "NO", "-hub.probe", "uikitPagerEdgeGuard"])
-        edgeApp.launch()
-        let edgePage = element("probe.page", in: edgeApp)
-        XCTAssertTrue(edgePage.waitForExistence(timeout: 60), "第二次没有打开 UIKit 的翻页测试页面")
-        settle(2)
-        dragRightAcrossPager(in: edgeApp, pointsFromLeft: 3)
-        XCTAssertTrue(waitUntil(timeout: 10) { !edgePage.exists }, "在翻页区域里从屏幕左边缘右滑，没有返回上一级")
-        XCTAssertTrue(element("probe.middle", in: edgeApp).waitForExistence(timeout: 10), "从屏幕左边缘右滑之后，没有停在上一级页面")
-        settle(2)
-        XCTAssertFalse(element("probe.root", in: edgeApp).exists, "从屏幕左边缘右滑一次，多返回了一级")
-        print("HUBUI|UIKit 翻页左侧让出区域|从屏幕左边缘（距左边缘 3 点）右滑：返回了上一级，恰好一级")
-    }
-
-    /// Pica 的代码和依赖库是进入它的时候才载入的。这里从启动页进入 Pica，确认它的登录页出来了、
-    /// 它的提示能显示在宿主的窗口上；再回到启动页进入另外两个应用，确认 Pica 载入之后它们仍然能正常打开
-    /// （Pica 依赖的 QMUIKit 载入后会改写一批系统界面方法，对整个进程生效）。
-    @MainActor
-    func testPicaLoadsOnDemandAndOtherModulesStillWork() throws {
+    func testBikaOpensFromLauncherAtLoginPage() throws {
         let app = makeApp(["-hub.autoEnterLastModule", "NO"])
         app.launch()
 
-        let picaCard = element("hub.module.pica", in: app)
-        let ehpandaCard = element("hub.module.ehpanda", in: app)
-        let pixivCard = element("hub.module.pixiv", in: app)
+        let bikaCard = element("hub.module.bika", in: app)
         let switcher = element("hub.switcher", in: app)
-        XCTAssertTrue(picaCard.waitForExistence(timeout: 60), "启动页上没有出现 Pica 的那本书")
+        XCTAssertTrue(bikaCard.waitForExistence(timeout: 60), "启动页上没有出现哔咔的那本书")
+        XCTAssertFalse(element("hub.module.pica", in: app).exists, "旧版的 Pica 已经去掉，启动页上不应该再有它那本书")
 
-        picaCard.tap()
-        XCTAssertTrue(switcher.waitForExistence(timeout: 60), "进入 Pica 后没有出现悬浮按钮")
-        XCTAssertEqual(switcher.value as? String, "Pica")
+        bikaCard.tap()
+        XCTAssertTrue(switcher.waitForExistence(timeout: 60), "进入哔咔后没有出现悬浮按钮")
+        XCTAssertEqual(switcher.value as? String, "哔咔")
 
-        // 没登录时显示的是登录页；载入失败的话宿主会把原因显示出来。
-        let loginButton = app.buttons["登录"]
-        let failure = element("pica.loadFailure", in: app)
-        XCTAssertTrue(
-            waitUntil(timeout: 60) { loginButton.exists || failure.exists },
-            "进入 Pica 后既没有出现登录页，也没有出现载入失败的说明"
-        )
-        if failure.exists {
-            report("Pica 载入失败", app)
-            XCTFail("Pica 没有载入成功，原因见测试结果里的「Pica 载入失败」")
-            return
-        }
-        XCTAssertTrue(app.buttons["注册"].exists, "Pica 的登录页上没有「注册」按钮")
+        let account = element("bika.login.account", in: app)
+        XCTAssertTrue(account.waitForExistence(timeout: 30), "进入哔咔后没有出现登录页")
+        XCTAssertTrue(element("bika.login.password", in: app).exists, "哔咔的登录页上没有密码框")
+        XCTAssertTrue(element("bika.login.submit", in: app).exists, "哔咔的登录页上没有「登录」按钮")
         settle(2)
-        report("Pica 登录页", app)
+        report("哔咔的登录页", app)
 
-        let diagnostics = element("pica.diagnostics", in: app)
-        if waitUntil(timeout: 10, { diagnostics.exists && !diagnostics.label.isEmpty }) {
-            print("HUBUI|Pica 登录页|自检：\(diagnostics.label)")
-            XCTAssertFalse(diagnostics.label.contains("没有找到"), "Pica 用的界面库没有找到宿主的主窗口，它的提示和弹窗会显示不出来")
-        } else {
-            print("HUBUI|Pica 登录页|没有读到自检信息")
-        }
-
-        // 不填账号密码直接点登录，Pica 会弹出一条提示。提示是它的界面库加在主窗口上的，能出来说明这条路是通的。
-        // 提示只显示一两秒，测试来不及直接看到，所以看自检信息：那一侧会把见到过的提示记下来。
-        loginButton.tap()
-        let tipSeen = waitUntil(timeout: 20) { diagnostics.exists && diagnostics.label.contains("请输入账号或者密码") }
-        if !tipSeen {
-            print("HUBUI|Pica 登录页|点「登录」之后的自检：\(diagnostics.exists ? diagnostics.label : "读不到")")
-        }
-        XCTAssertTrue(tipSeen, "点「登录」后没有出现 Pica 的提示")
-        print("HUBUI|Pica 登录页|不填账号密码点「登录」：出现了提示「请输入账号或者密码」")
-        settle(3)
-
-        // 回到启动页，依次进入另外两个应用：Pica 已经载入，它们应当照常打开。
+        // 回到启动页再进去：还是登录页。
         switcher.tap()
-        XCTAssertTrue(ehpandaCard.waitForExistence(timeout: 30), "从 Pica 轻点悬浮按钮后没有回到启动页")
-
-        ehpandaCard.tap()
-        XCTAssertTrue(switcher.waitForExistence(timeout: 60), "Pica 载入之后进入 EhPanda，没有出现悬浮按钮")
-        XCTAssertEqual(switcher.value as? String, "EhPanda")
-        // QMUIKit 载入后会接管进程里所有导航控制器的返回手势代理，所以在这里把 EhPanda 的侧滑返回再验一遍。
-        checkEhPandaAIPopularAndEdgeSwipeBack(in: app, group: "Pica 载入之后的 EhPanda")
-
-        switcher.tap()
-        XCTAssertTrue(pixivCard.waitForExistence(timeout: 30), "从 EhPanda 轻点悬浮按钮后没有回到启动页")
-        pixivCard.tap()
-        XCTAssertTrue(switcher.waitForExistence(timeout: 60), "Pica 载入之后进入 Pixiv，没有出现悬浮按钮")
-        XCTAssertEqual(switcher.value as? String, "Pixiv")
-        XCTAssertTrue(app.buttons["开始设置"].waitForExistence(timeout: 60), "Pica 载入之后进入 Pixiv，没有出现它的设置向导")
-        print("HUBUI|Pica 载入之后|Pixiv 正常打开")
-
-        // 再回到 Pica：界面还是原来那一个，不会重新载入。
-        switcher.tap()
-        XCTAssertTrue(picaCard.waitForExistence(timeout: 30), "从 Pixiv 轻点悬浮按钮后没有回到启动页")
-        picaCard.tap()
-        XCTAssertTrue(loginButton.waitForExistence(timeout: 30), "第二次进入 Pica 没有出现登录页")
-        print("HUBUI|Pica 载入之后|第二次进入 Pica：登录页还在")
-
-        XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
-    }
-
-    /// Pica 的上游代码里有二十多处跳转是「先问界面库现在屏幕上是哪个页面，再让那个页面所在的导航栈去跳」：
-    /// 排行榜、收藏、历史里点一本漫画，详情页里点某一话、标签、评论……界面库原来的找法在宿主里找不到
-    /// Pica 的页面，这些点击就没有反应。宿主把找法换掉了（`PCHubHost` 的 redirectVisibleViewControllerLookup）。
-    ///
-    /// 那些页面都要登录才进得去，这里用登录页和注册页验证同一件事：界面库找到的是 Pica 自己的页面。
-    /// 注册页是弹出来的、装在导航栈里的页面；找到了它，并且它带着导航栈，
-    /// 说明「弹出的页面 → 导航栈 → 栈顶的页面」这条路在宿主里是通的，那些跳转靠的就是这条路。
-    ///
-    /// 注册页只打开看一眼就关掉，不填也不提交。它弹着的时候测试读不到底下的自检信息，
-    /// 所以让 Pica 那一侧把找到过的页面按先后记下来，关掉之后再看。
-    @MainActor
-    func testPicaFindsItsOwnPagesInsideHub() throws {
-        let app = makeApp(["-hub.autoEnterLastModule", "NO"])
-        app.launch()
-
-        let picaCard = element("hub.module.pica", in: app)
-        XCTAssertTrue(picaCard.waitForExistence(timeout: 60), "启动页上没有出现 Pica 的那本书")
-        picaCard.tap()
-
-        let loginButton = app.buttons["登录"]
-        XCTAssertTrue(loginButton.waitForExistence(timeout: 60), "进入 Pica 后没有出现登录页")
-
-        let diagnostics = element("pica.diagnostics", in: app)
-        let loginPage = "PCLoginController（不在导航栈里）"
-        let registerPage = "PCRegistController（在导航栈里）"
-        // 自检信息里是「……找到的当前页面依次是：甲 → 乙 → 丙；见到过的最近一条提示：……」，最后一个就是现在的页面。
-        func isCurrentPage(_ page: String) -> Bool {
-            diagnostics.exists && diagnostics.label.contains("\(page)；见到过的最近一条提示")
-        }
-        let onLogin = waitUntil(timeout: 20) { isCurrentPage(loginPage) }
-        print("HUBUI|Pica 找当前页面|登录页上的自检：\(diagnostics.exists ? diagnostics.label : "读不到")")
-        XCTAssertTrue(onLogin, "在登录页上，Pica 的界面库找到的当前页面不是登录页")
-        XCTAssertTrue(diagnostics.label.contains("换过找当前页面的办法：是"), "宿主没有换掉 Pica 的界面库找当前页面的办法")
-
-        app.buttons["注册"].tap()
-        let cancel = app.buttons["取消"]
-        XCTAssertTrue(cancel.waitForExistence(timeout: 20), "点「注册」后没有弹出注册页")
-        // 自检信息每 0.3 秒取一次，留够时间让它记下弹出来的这一页。
-        settle(3)
-        cancel.tap()
-
-        let backOnLogin = waitUntil(timeout: 20) {
-            isCurrentPage(loginPage) && diagnostics.label.contains(registerPage)
-        }
-        print("HUBUI|Pica 找当前页面|打开再关掉注册页之后的自检：\(diagnostics.exists ? diagnostics.label : "读不到")")
-        XCTAssertTrue(
-            backOnLogin,
-            "注册页弹着的时候，Pica 的界面库没有找到它或者它所在的导航栈；或者关掉之后没有回到登录页"
-        )
-        print("HUBUI|Pica 找当前页面|登录页 → 弹出的注册页（带导航栈）→ 登录页：都找对了")
+        XCTAssertTrue(bikaCard.waitForExistence(timeout: 30), "从哔咔轻点悬浮按钮后没有回到启动页")
+        XCTAssertFalse(switcher.exists, "回到启动页后悬浮按钮应该消失")
+        bikaCard.tap()
+        XCTAssertTrue(account.waitForExistence(timeout: 30), "第二次进入哔咔没有出现登录页")
 
         XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
     }
@@ -515,11 +318,12 @@ final class HubUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
     }
 
-    /// 新写的哔咔界面要自己给请求签名。这里拿上游客户端的实现和新写的实现对同样的输入各算一遍，
-    /// 确认包括签名在内的每一个请求头都一样。上游的代码还在安装包里，测试页面把它载入进来对。
-    /// 这一项不联网：验证的是「算得和上游一样」，服务器认不认要登录之后才知道。
+    /// 哔咔的界面要自己给请求签名。这里拿几组固定的输入算一遍请求头，和记下的答案逐项比较。
+    /// 答案的来历见 `BikaSignatureCheck`：上游客户端的代码还在安装包里的时候两边对过，一字不差；
+    /// 它去掉之后，记下的是同一个算法在别处算出来的结果。
+    /// 这一项不联网：验证的是「算得和当时对过的一样」，服务器认不认要登录之后才知道。
     @MainActor
-    func testBikaRequestHeadersMatchUpstream() throws {
+    func testBikaRequestHeadersMatchKnownAnswers() throws {
         let app = makeApp(["-hub.autoEnterLastModule", "NO", "-hub.probe", "bikaSignature"])
         app.launch()
 
@@ -530,12 +334,12 @@ final class HubUITests: XCTestCase {
         )
         print("HUBUI|哔咔的请求签名|\(result.label)")
         XCTAssertTrue(result.label.contains("文字编码和系统的一样：是"), "分类名、搜索词的编码和系统的结果不一样")
-        XCTAssertTrue(result.label.contains("全部一样"), "新写的请求头和上游算出来的不一样，见测试结果里的「哔咔的请求签名」")
+        XCTAssertTrue(result.label.contains("全部一样"), "算出来的请求头和记下的答案不一样，见测试结果里的「哔咔的请求签名」")
 
         XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
     }
 
-    /// 新写的哔咔界面，接口换成一份假数据（真的接口要登录），从登录页一路走到阅读页：
+    /// 哔咔的界面，接口换成一份假数据（真的接口要登录），从登录页一路走到阅读页：
     /// 密码不对有提示、登录成功进首页 → 点分类进列表、滑到底会自动取下一页 → 进详情、收藏按钮能切换
     /// → 开始阅读、滑到一话的结尾（中间要自动取两次后面的图片）→ 从屏幕左边缘右滑回到详情页，
     /// 并且记住了看到哪里 → 「我的」里能打卡、浏览历史里有刚才那一本。
@@ -548,14 +352,14 @@ final class HubUITests: XCTestCase {
         // 登录页。密码框里按回车就是提交，免得键盘挡住「登录」按钮。
         let account = element("bika.login.account", in: app)
         let password = element("bika.login.password", in: app)
-        XCTAssertTrue(account.waitForExistence(timeout: 90), "没有出现新版哔咔的登录页")
+        XCTAssertTrue(account.waitForExistence(timeout: 90), "没有出现哔咔的登录页")
         account.tap()
         account.typeText("probe")
         password.tap()
         password.typeText("wrong\n")
         let loginError = element("bika.login.error", in: app)
         XCTAssertTrue(loginError.waitForExistence(timeout: 20), "密码不对时登录页没有给出提示")
-        print("HUBUI|新版哔咔|密码不对时的提示：\(loginError.label)")
+        print("HUBUI|哔咔|密码不对时的提示：\(loginError.label)")
         XCTAssertTrue(loginError.label.contains("账号或密码不对"), "密码不对时的提示不是预期的那一句")
 
         password.tap()
@@ -567,7 +371,7 @@ final class HubUITests: XCTestCase {
         settle(2)
         dismissSavePasswordPrompt(in: app)
         settle(1)
-        report("新版哔咔的首页", app)
+        report("哔咔的首页", app)
         category.tap()
 
         // 列表：第一页出来了；往下滑，第二页自动取回来。
@@ -580,7 +384,7 @@ final class HubUITests: XCTestCase {
             listSwipes += 1
         }
         XCTAssertTrue(secondPageComic.waitForExistence(timeout: 15), "列表滑到底之后没有自动取下一页")
-        print("HUBUI|新版哔咔|列表往下滑了 \(listSwipes) 次，第二页取回来了")
+        print("HUBUI|哔咔|列表往下滑了 \(listSwipes) 次，第二页取回来了")
         secondPageComic.tap()
 
         // 详情。
@@ -594,7 +398,7 @@ final class HubUITests: XCTestCase {
         favourite.tap()
         XCTAssertTrue(waitUntil(timeout: 20) { favourite.label.contains("已收藏") }, "点收藏之后按钮没有变成已收藏")
         settle(1)
-        report("新版哔咔的详情页", app)
+        report("哔咔的详情页", app)
 
         // 阅读：一话 12 张，一次只取 4 张。
         let read = element("bika.detail.read", in: app)
@@ -614,7 +418,7 @@ final class HubUITests: XCTestCase {
         }
         XCTAssertTrue(episodeEnd.waitForExistence(timeout: 15), "阅读页滑到底没有到这一话的结尾，后面的图片没有取回来")
         XCTAssertTrue(element("bika.reader.next", in: app).exists, "第一话看完之后应当有「下一话」的按钮")
-        print("HUBUI|新版哔咔|阅读页往下滑了 \(readerSwipes) 次到这一话的结尾，这时的进度：\(progress.exists ? progress.label : "读不到")")
+        print("HUBUI|哔咔|阅读页往下滑了 \(readerSwipes) 次到这一话的结尾，这时的进度：\(progress.exists ? progress.label : "读不到")")
         XCTAssertFalse(progress.label.contains("　1 / 12"), "滑到结尾之后，进度还停在第 1 张")
 
         // 从屏幕左边缘右滑：回到详情页，并且记住了看到哪里。
@@ -623,7 +427,7 @@ final class HubUITests: XCTestCase {
         edge.press(forDuration: 0.05, thenDragTo: target)
         XCTAssertTrue(title.waitForExistence(timeout: 20), "在阅读页从屏幕左边缘右滑，没有回到详情页")
         XCTAssertTrue(waitUntil(timeout: 20) { read.exists && read.label.contains("接着看") }, "回到详情页之后，没有记住看到哪里")
-        print("HUBUI|新版哔咔|从屏幕左边缘右滑回到了详情页，阅读按钮变成：\(read.label)")
+        print("HUBUI|哔咔|从屏幕左边缘右滑回到了详情页，阅读按钮变成：\(read.label)")
 
         // 「我的」：资料取到了，能打卡；浏览历史里有刚才那一本。
         let profileTab = app.tabBars.buttons["我的"].exists ? app.tabBars.buttons["我的"] : app.buttons["我的"]
@@ -634,10 +438,10 @@ final class HubUITests: XCTestCase {
         punch.tap()
         XCTAssertTrue(waitUntil(timeout: 20) { punch.label.contains("已打卡") }, "点打卡之后按钮没有变成已打卡")
         settle(1)
-        report("新版哔咔的「我的」", app)
+        report("哔咔的「我的」", app)
         element("bika.profile.history", in: app).tap()
         XCTAssertTrue(app.staticTexts["测试漫画 21"].waitForExistence(timeout: 20), "浏览历史里没有刚才看的那一本")
-        report("新版哔咔的浏览历史", app)
+        report("哔咔的浏览历史", app)
 
         XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
     }
@@ -770,8 +574,8 @@ final class HubUITests: XCTestCase {
             XCTAssertTrue(header.exists, "启动页上没有「\(title)」这个分区标题")
         }
 
-        // 前三本是三个上游应用，第四本是新写的哔咔界面。
-        let names = ["ehpanda", "pixiv", "pica", "bika"]
+        // 两个上游应用，加上自己写的哔咔。
+        let names = ["ehpanda", "pixiv", "bika"]
         let frames = names.map { element("hub.module.\($0)", in: app).frame }
         let screen = app.frame
         print("HUBUI|启动页|几本书的位置：" + zip(names, frames).map { "\($0) \(describe($1))" }.joined(separator: "；")
@@ -792,12 +596,10 @@ final class HubUITests: XCTestCase {
             }
         }
         if UIDevice.current.userInterfaceIdiom == .phone, screen.width < screen.height {
-            // 竖屏的 iPhone 一排放三本，第四本换到下一排（屏幕更宽的机型上也可能还在同一排，所以只要求它不在上面）。
-            XCTAssertGreaterThanOrEqual(frames[3].minY, frames[0].minY - 1, "第四本书不应该排到前三本的上面")
             XCTAssertEqual(frames[0].minY, frames[1].minY, accuracy: 1, "竖屏的 iPhone 上，三本书应当排在同一排")
             XCTAssertEqual(frames[1].minY, frames[2].minY, accuracy: 1, "竖屏的 iPhone 上，三本书应当排在同一排")
-            XCTAssertLessThan(frames[0].minX, frames[1].minX, "三本书应当按 EhPanda、Pixiv、Pica 的顺序从左到右排")
-            XCTAssertLessThan(frames[1].minX, frames[2].minX, "三本书应当按 EhPanda、Pixiv、Pica 的顺序从左到右排")
+            XCTAssertLessThan(frames[0].minX, frames[1].minX, "三本书应当按 EhPanda、Pixiv、哔咔的顺序从左到右排")
+            XCTAssertLessThan(frames[1].minX, frames[2].minX, "三本书应当按 EhPanda、Pixiv、哔咔的顺序从左到右排")
         }
     }
 
@@ -892,7 +694,7 @@ final class HubUITests: XCTestCase {
             for label in ["以后", "Not Now"] {
                 let button = host.buttons[label]
                 if button.exists {
-                    print("HUBUI|新版哔咔|系统问要不要存储密码，点了「\(label)」")
+                    print("HUBUI|哔咔|系统问要不要存储密码，点了「\(label)」")
                     button.tap()
                     return
                 }
@@ -937,7 +739,7 @@ final class HubUITests: XCTestCase {
     /// 截一张图存进测试结果，并把屏幕上的文字打印出来。
     /// 悬浮按钮在场时，还会报告它的位置，以及它有没有压在别的按钮上。
     ///
-    /// EhPanda 过了成年确认页之后、Pica 登录之后的界面是站点内容，不截图也不打印：
+    /// EhPanda 过了成年确认页之后、哔咔登录之后的界面是站点内容，不截图也不打印：
     /// 这些测试结果会出现在公开仓库的构建记录里。
     @MainActor
     private func report(_ name: String, _ app: XCUIApplication) {
@@ -949,11 +751,11 @@ final class HubUITests: XCTestCase {
             print("HUBUI|\(name)|（已经在 EhPanda 的内容页面里，不截图也不记录文字）")
             return
         }
-        // Pica 同理：登录之后看到的是站点内容。没登录时只有登录页（或者载入失败的说明），可以记录。
-        let isInPica = switcher.exists && (switcher.value as? String) == "Pica"
-        let isOnPicaStaticPages = app.buttons["登录"].exists || element("pica.loadFailure", in: app).exists
-        if isInPica && !isOnPicaStaticPages {
-            print("HUBUI|\(name)|（已经在 Pica 的内容页面里，不截图也不记录文字）")
+        // 哔咔同理：登录之后看到的是站点内容。没登录时只有登录页，可以记录。
+        // 用假数据走流程的那一项不经过启动页，没有悬浮按钮，不受这里影响：假数据里没有真实内容。
+        let isInBika = switcher.exists && (switcher.value as? String) == "哔咔"
+        if isInBika && !element("bika.login.account", in: app).exists {
+            print("HUBUI|\(name)|（已经在哔咔的内容页面里，不截图也不记录文字）")
             return
         }
 

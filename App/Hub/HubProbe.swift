@@ -1,7 +1,7 @@
 #if DEBUG
 import AppFeature
+import Foundation
 import SwiftUI
-import UIKit
 
 /// 只在调试构建里存在的测试页面，界面测试用启动参数 `-hub.probe <名字>` 打开。
 ///
@@ -15,18 +15,14 @@ enum HubProbe {
             return AnyView(PagerEdgeGuardProbe(hasGuard: true))
         case "pagerWithoutGuard":
             return AnyView(PagerEdgeGuardProbe(hasGuard: false))
-        case "uikitPagerEdgeGuard":
-            return AnyView(UIKitPagerProbe(hasGuard: true).ignoresSafeArea())
-        case "uikitPagerWithoutGuard":
-            return AnyView(UIKitPagerProbe(hasGuard: false).ignoresSafeArea())
         case "ehFavoriteMark":
             // EhPanda 列表里已收藏画廊的黄色书签。页面本身在 EhPanda 那一侧（bridges/ehpanda）。
             return HubEhPandaProbes.favoriteMark()
         case "bikaFlow":
-            // 新写的哔咔界面，接口换成假数据，从登录页开始。
+            // 哔咔的界面，接口换成假数据，从登录页开始。
             return BikaProbe.flow()
         case "bikaSignature":
-            // 哔咔的请求签名：和上游的实现对一遍。
+            // 哔咔的请求签名：拿几组固定的输入，和记下的答案对。
             return BikaProbe.signature()
         default:
             return nil
@@ -112,156 +108,6 @@ private struct PagerEdgeGuardProbeDetail: View {
         } else {
             pages
         }
-    }
-}
-
-// MARK: - UIKit 的横向翻页
-
-/// UIKit 版的同一个场景：导航控制器里推入的页面是整屏的横向翻页（Pica 的排行榜页和横向阅读就是这样），
-/// 用来验证 `HubEdgeBackGuard`。`hasGuard` 为 false 时不装，用来做对照。
-/// 导航栈有三层（首页 → 中间页 → 翻页页），这样能看出一次右滑是不是恰好只返回了一级。
-private struct UIKitPagerProbe: UIViewControllerRepresentable {
-    let hasGuard: Bool
-
-    func makeUIViewController(context: Context) -> UINavigationController {
-        let navigation = UINavigationController()
-        // 一打开就停在最上面的翻页页上，下面垫着两层。
-        navigation.setViewControllers(
-            [
-                Self.labelController(text: "测试首页", identifier: "probe.root"),
-                Self.labelController(text: "测试中间页", identifier: "probe.middle"),
-                UIKitPagerProbePageController(hasGuard: hasGuard),
-            ],
-            animated: false
-        )
-        return navigation
-    }
-
-    func updateUIViewController(_ uiViewController: UINavigationController, context: Context) {}
-
-    /// 只有一行字的页面，界面测试靠标识认出停在哪一层。
-    private static func labelController(text: String, identifier: String) -> UIViewController {
-        let controller = UIViewController()
-        controller.title = text
-        controller.view.backgroundColor = .systemBackground
-        let label = UILabel()
-        label.text = text
-        label.accessibilityIdentifier = identifier
-        label.translatesAutoresizingMaskIntoConstraints = false
-        controller.view.addSubview(label)
-        NSLayoutConstraint.activate([
-            label.centerXAnchor.constraint(equalTo: controller.view.centerXAnchor),
-            label.centerYAnchor.constraint(equalTo: controller.view.centerYAnchor),
-        ])
-        return controller
-    }
-}
-
-private final class UIKitPagerProbePageController: UIViewController,
-    UICollectionViewDataSource, UICollectionViewDelegate {
-    private let hasGuard: Bool
-    private let pageCount = 3
-    private var taps = 0
-
-    private let layout: UICollectionViewFlowLayout = {
-        let layout = UICollectionViewFlowLayout()
-        layout.scrollDirection = .horizontal
-        layout.minimumLineSpacing = 0
-        layout.minimumInteritemSpacing = 0
-        return layout
-    }()
-
-    private lazy var collectionView: UICollectionView = {
-        let view = UICollectionView(frame: .zero, collectionViewLayout: layout)
-        view.isPagingEnabled = true
-        view.showsHorizontalScrollIndicator = false
-        view.contentInsetAdjustmentBehavior = .never
-        view.dataSource = self
-        view.delegate = self
-        view.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "page")
-        return view
-    }()
-
-    /// 界面测试靠这两个数字判断发生了什么。
-    private let pageLabel = UILabel()
-    private let tapsLabel = UILabel()
-
-    init(hasGuard: Bool) {
-        self.hasGuard = hasGuard
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        title = "测试详情"
-        view.backgroundColor = .systemBackground
-
-        collectionView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(collectionView)
-
-        pageLabel.text = "1"
-        pageLabel.accessibilityIdentifier = "probe.page"
-        tapsLabel.text = "0"
-        tapsLabel.accessibilityIdentifier = "probe.imageTaps"
-        let labels = UIStackView(arrangedSubviews: [pageLabel, tapsLabel])
-        labels.axis = .horizontal
-        labels.spacing = 24
-        labels.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(labels)
-
-        NSLayoutConstraint.activate([
-            collectionView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            collectionView.bottomAnchor.constraint(equalTo: labels.topAnchor, constant: -12),
-            labels.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            labels.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
-        ])
-
-        if hasGuard {
-            HubEdgeBackGuard.install(on: collectionView)
-        }
-    }
-
-    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        pageCount
-    }
-
-    func collectionView(
-        _ collectionView: UICollectionView,
-        cellForItemAt indexPath: IndexPath
-    ) -> UICollectionViewCell {
-        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "page", for: indexPath)
-        cell.contentView.backgroundColor = UIColor(
-            hue: CGFloat(indexPath.item) / CGFloat(pageCount), saturation: 0.45, brightness: 0.85, alpha: 1
-        )
-        return cell
-    }
-
-    /// 每一页和集合视图一样大。集合视图的大小要等布局完成才知道，所以在这里设。
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        let size = collectionView.bounds.size
-        if size.width > 0, size.height > 0, layout.itemSize != size {
-            layout.itemSize = size
-            layout.invalidateLayout()
-        }
-    }
-
-    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        taps += 1
-        tapsLabel.text = "\(taps)"
-    }
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrollView.bounds.width > 0 else { return }
-        let page = Int((scrollView.contentOffset.x / scrollView.bounds.width).rounded())
-        pageLabel.text = "\(min(max(page, 0), pageCount - 1) + 1)"
     }
 }
 #endif

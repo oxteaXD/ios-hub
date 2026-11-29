@@ -1,9 +1,8 @@
 import SwiftUI
 
-/// 新写的哔咔界面的入口：没登录显示登录页，登录了显示三个标签页。
+/// 哔咔界面的入口：没登录显示登录页，登录了显示三个标签页。
 ///
-/// 这一套界面是照着上游客户端（upstream/Pica）的接口重写的，用 SwiftUI，不依赖上游的界面库。
-/// 上游的界面还留着（启动页上的另一本书），两边共用同一个登录状态。
+/// 这一套界面是照着上游客户端（开源的 Pica，见 `BikaAPI` 的说明）的接口用 SwiftUI 写的，不依赖它的界面库。
 struct BikaRootView: View {
     private let session = BikaSession.shared
 
@@ -157,7 +156,7 @@ struct BikaLoginView: View {
                         .accessibilityIdentifier("bika.login.error")
                 }
 
-                Text("这里只能登录。注册新账号请用启动页上那本旧版的 Pica，注册好之后两边都能用。")
+                Text("这里只能登录，还不能注册新账号。")
                     .font(.footnote)
                     .foregroundStyle(.tertiary)
                     .multilineTextAlignment(.center)

@@ -4,10 +4,9 @@ import SwiftUI
 ///
 /// 圆角取 5，是 EhPanda 的封面本来就在用的数值，另外两个应用向它看齐。
 ///
-/// 启动页上的「书」和 Pixiv 里的作品封面直接用这里的定义（Pixiv 的源码和宿主编在同一个目标里）。
-/// EhPanda 是单独的包、Pica 是 Objective-C，用不到这个类型，它们各有一份同样的数值：
-/// `bridges/ehpanda/AppComponents/HubCoverShadow.swift` 和 `PicaKit/Host/PCHubHost.m`。
-/// 改这里的时候把那两处也一起改掉。
+/// 启动页上的「书」、Pixiv 和哔咔里的封面直接用这里的定义（它们的源码和宿主编在同一个目标里）。
+/// EhPanda 是单独的包，用不到这个类型，它另有一份同样的数值：
+/// `bridges/ehpanda/AppComponents/HubCoverShadow.swift`。改这里的时候把那一处也一起改掉。
 enum HubCoverStyle {
     static let cornerRadius: CGFloat = 5
     static let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -32,8 +31,8 @@ extension View {
 
 extension Font {
     /// 全应用统一的分区标题字体，照着「图书」的排版：粗体的大字。
-    /// EhPanda 自己的分区标题（`SubSection`）本来就是这个字号和字重，Pixiv 和 Pica 的补丁把它们的分区标题也改成了这样
-    /// （Pica 那边写的是同样大小的固定字号，见 `PicaKit/Host/PCHubHost.m`）。
+    /// EhPanda 自己的分区标题（`SubSection`）本来就是这个字号和字重，Pixiv 的补丁把它的分区标题也改成了这样，
+    /// 哔咔的页面直接用下面的 `HubSectionTitle`。
     static let hubSectionTitle: Font = .title3.bold()
 }
 

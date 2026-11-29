@@ -42,7 +42,8 @@ final class BikaSession {
     static let shared = BikaSession()
 
     private enum Keys {
-        /// 登录令牌和分流用的是旧版界面（上游）的键：在旧版登录过，这里直接就是登录着的，反过来也一样。
+        /// 登录令牌和分流沿用上游客户端的键名。早先安装包里还带着上游那一套界面，两边共用登录状态；
+        /// 它去掉之后键名没有改，在那时登录过的不用重新登录。
         static let token = "PC_AUTHORIZATION_TOKEN"
         static let channel = "PC_API_CHANNEL"
         static let imageQuality = "hub.bika.imageQuality"

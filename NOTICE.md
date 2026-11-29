@@ -1,8 +1,10 @@
 # 第三方声明
 
-本仓库把下面三个开源项目整合进同一个 App。它们的源码以 git 子模块的形式放在 `upstream/` 下，
+本仓库把 Pixiv-SwiftUI 和 EhPanda 这两个开源项目整合进同一个 App。它们的源码以 git 子模块的形式放在 `upstream/` 下，
 子模块里是上游的原样代码；本仓库对它们做的全部改动都列在 [README](README.md#对上游的改动) 里，
 并在改动处用 `[Hub]` 标出。
+
+App 里还有一个自己写的哔咔客户端，它的接口部分是参照开源项目 Pica 写的，见下面 Pica 一节。
 
 整合后的整体按 [GNU AGPL-3.0](LICENSE) 发布。
 
@@ -45,6 +47,9 @@ SOFTWARE.
 
 - 仓库：https://github.com/fanyuecheng/Pica
 - 许可证：MIT
+- 本仓库**没有**包含它的代码。App 里的哔咔界面是自己写的（`App/Modules/Bika`），其中服务器地址、请求头、
+  请求签名的算法和参数、各接口的路径和数据的字段名，是照着它的源码（提交 `74696dc`）写出来的。
+  早先的版本曾经把它整个编进 App，见提交历史。
 
 ```
 MIT License
@@ -69,17 +74,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
-
-Pica 依赖的库的源码也在它的仓库里（`Pods/` 目录），随 App 一起编译打包：
-
-| 库 | 许可证 |
-| --- | --- |
-| AFNetworking、FMDB、GYDataCenter、JXPagingView、MJRefresh、SDWebImage、SDWebImageVideoCoder、SSZipArchive、YTKNetwork、YYModel | MIT |
-| QMUIKit（用的是 [CloudlessMoon/QMUI_iOS](https://github.com/CloudlessMoon/QMUI_iOS) 这个分支） | MIT |
-| SocketRocket | BSD |
-
-各库的许可证全文见 `upstream/Pica/Pods/Target Support Files/Pods-Pica/Pods-Pica-acknowledgements.markdown`。
-上游还带了友盟的三个库（UMCommon、UMDevice、UMAPM，只有二进制、非开源），本仓库**没有**使用它们，安装包里也没有。
 
 ## 其余依赖
 

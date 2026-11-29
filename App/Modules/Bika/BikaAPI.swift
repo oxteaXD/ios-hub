@@ -3,8 +3,11 @@ import Foundation
 
 /// 哔咔接口的固定参数和请求签名。
 ///
-/// 全部照搬上游客户端（upstream/Pica 的 `PCRequest.m`），它用的是官方安卓客户端的那一套参数。
-/// 调试构建里有一项自检，拿上游的实现和这里的实现对同一组输入算签名，确认结果一字不差（见 `BikaProbe`）。
+/// 全部照搬开源客户端 Pica 的 `PCRequest.m`（<https://github.com/fanyuecheng/Pica>，提交 74696dc），
+/// 它用的是官方安卓客户端的那一套参数。这个目录里说的「上游」指的都是它。
+///
+/// 那份代码早先整个编在安装包里，当时拿它的实现和这里的实现对同样的输入各算过一遍请求头，包括签名在内一字不差。
+/// 它去掉之后，调试构建里的自检改成拿几组固定的输入和记下的答案对（见 `BikaProbe`）。
 nonisolated enum BikaAPI {
     static let baseURL = "https://picaapi.picacomic.com/"
     static let apiKey = "C69BAF41DA5ABD1FFEDC6D2FEA56B"

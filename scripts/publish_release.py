@@ -9,7 +9,7 @@
 
 1. 从安装包里读出版本号和构建号。以包里实际写的为准，不另外传参，
    这样标签和装到设备上之后显示的版本一定对得上。
-2. 生成发行说明：版本、校验和、对应的提交、三个上游各自的版本和提交、自上一个发行版以来的提交。
+2. 生成发行说明：版本、校验和、对应的提交、各个上游的版本和提交、自上一个发行版以来的提交。
 3. 用 gh 创建发行版并把安装包传上去。同一个标签的发行版已经有了（重跑同一次构建）就替换里面的安装包；
    标签已经指向别的提交时不动它，直接报错——已经发出去的版本不能被盖掉。
 
@@ -175,7 +175,7 @@ def commits_since(previous: str) -> list[tuple[str, str]]:
 
 
 def upstreams() -> list[dict[str, str]]:
-    """三个上游：名字、仓库地址、固定的版本、子模块指着的提交。不需要把子模块检出来。"""
+    """作为子模块带进来的各个上游：名字、仓库地址、固定的版本、子模块指着的提交。不需要把子模块检出来。"""
     versions = json.loads((ROOT / "upstream" / "versions.json").read_text(encoding="utf-8"))
     config = git("config", "--file", ".gitmodules", "--get-regexp", r"^submodule\..*\.(path|url)$")
     modules: dict[str, dict[str, str]] = {}
