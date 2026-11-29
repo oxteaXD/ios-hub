@@ -365,18 +365,27 @@ final class HubUITests: XCTestCase {
         password.tap()
         password.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8) + "probe\n")
 
-        // 首页。登录成功之后系统可能弹出「要不要存储密码」，会挡住界面，有的话先点掉。
+        // 首页。登录成功之后系统会问「要不要存储密码」，这个提示框会挡住界面，而且弹出来的时机不一定：
+        // 有时登录完马上就有，有时要过好几秒（有一次构建里它是在检查过之后才弹出来的，把后面的点击挡掉了）。
+        // 所以先等它一会儿；之后点分类没进到列表的话，再找一遍、再点一次。
         let category = element("bika.category.mock-category-1", in: app)
         XCTAssertTrue(category.waitForExistence(timeout: 30), "登录之后没有出现首页的分类")
-        settle(2)
-        dismissSavePasswordPrompt(in: app)
+        dismissSavePasswordPrompt(in: app, waitingUpTo: 6)
         settle(1)
         report("哔咔的首页", app)
-        category.tap()
 
         // 列表：第一页出来了；往下滑，第二页自动取回来。
         let firstComic = element("bika.comic.mock-1", in: app)
-        XCTAssertTrue(firstComic.waitForExistence(timeout: 30), "点分类之后没有出现漫画列表")
+        for attempt in 1...3 {
+            category.tap()
+            if firstComic.waitForExistence(timeout: 15) {
+                break
+            }
+            print("HUBUI|哔咔|第 \(attempt) 次点分类没有进到列表，再找一遍存储密码的提示框")
+            dismissSavePasswordPrompt(in: app, waitingUpTo: 4)
+            settle(1)
+        }
+        XCTAssertTrue(firstComic.waitForExistence(timeout: 15), "点分类之后没有出现漫画列表")
         let secondPageComic = element("bika.comic.mock-21", in: app)
         var listSwipes = 0
         while !secondPageComic.exists, listSwipes < 15 {
@@ -686,20 +695,29 @@ final class HubUITests: XCTestCase {
         pagerPoint(in: app, pointsFromLeft: pointsFromLeft).press(forDuration: 0.05, thenDragTo: end)
     }
 
-    /// 系统问「要不要存储密码」的提示框：有的话点「以后」。它有时算在 App 里，有时算在系统桌面里，两边都找。
+    /// 系统问「要不要存储密码」的提示框：最多等 `seconds` 秒，出现了就点「以后」。返回有没有点到。
+    /// 它弹出来的时机不一定（登录完马上就有，或者过几秒才有），所以要等，不能只看一眼。
+    /// 它有时算在 App 里，有时算在系统桌面里，两边都找。
     @MainActor
-    private func dismissSavePasswordPrompt(in app: XCUIApplication) {
+    @discardableResult
+    private func dismissSavePasswordPrompt(in app: XCUIApplication, waitingUpTo seconds: TimeInterval) -> Bool {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for host in [app, springboard] {
-            for label in ["以后", "Not Now"] {
-                let button = host.buttons[label]
-                if button.exists {
-                    print("HUBUI|哔咔|系统问要不要存储密码，点了「\(label)」")
-                    button.tap()
-                    return
+        var dismissed = false
+        _ = waitUntil(timeout: seconds) {
+            for host in [app, springboard] {
+                for label in ["以后", "Not Now"] {
+                    let button = host.buttons[label]
+                    if button.exists {
+                        print("HUBUI|哔咔|系统问要不要存储密码，点了「\(label)」")
+                        button.tap()
+                        dismissed = true
+                        return true
+                    }
                 }
             }
+            return false
         }
+        return dismissed
     }
 
     @MainActor
