@@ -1,12 +1,20 @@
 # 第三方声明
 
 本仓库把 Pixiv-SwiftUI 和 EhPanda 这两个开源项目整合进同一个 App。它们的源码以 git 子模块的形式放在 `upstream/` 下，
-子模块里是上游的原样代码；本仓库对它们做的全部改动都列在 [README](README.md#对上游的改动) 里，
-并在改动处用 `[Hub]` 标出。
+子模块里是上游的原样代码；本仓库对它们做的全部改动在 [`patches/`](patches)（补丁）、[`bridges/`](bridges)
+（构建前复制进上游的新文件）和 [`scripts/prepare.py`](scripts/prepare.py)（构建前做的替换）里，改动处用 `[Hub]` 标出。
 
 App 里还有一个自己写的哔咔客户端，它的接口部分是参照开源项目 Pica 写的，见下面 Pica 一节。
 
 整合后的整体按 [GNU AGPL-3.0](LICENSE) 发布。
+
+## 源码
+
+每个发行版的说明里有一个链接，指向这个文件在那一版对应的提交处的样子。那个提交处的本仓库内容，
+加上它记下的各个子模块（`upstream/` 下）在各自提交处的内容，就是那个安装包的全部源码。
+
+发行版下面 GitHub 自动附带的 Source code 压缩包只有本仓库自己的文件，不含子模块。要连子模块一起取，
+用 `git clone --recursive` 取下来，切到那个发行版的标签之后再跑一次 `git submodule update --init`。
 
 ## Pixiv-SwiftUI
 

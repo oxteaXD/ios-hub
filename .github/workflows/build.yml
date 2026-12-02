@@ -112,11 +112,11 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # 创建发行版和标签需要写权限。
+    # 创建发行版和标签、改以前各版的发行说明需要写权限。
     permissions:
       contents: write
     steps:
-      # 不需要子模块；要完整的历史和标签，用来找上一个发行版、列出这一版的改动。
+      # 不需要子模块；要完整的历史和标签，用来核对标签指着哪个提交、给以前各版的说明找到各自的提交。
       # 之后只在本地读 git，发布走 gh，所以不把凭据留在 git 配置里。
       - name: 检出代码（带完整历史和标签）
         uses: actions/checkout@v7

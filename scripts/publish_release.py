@@ -9,9 +9,12 @@
 
 1. 从安装包里读出版本号和构建号。以包里实际写的为准，不另外传参，
    这样标签和装到设备上之后显示的版本一定对得上。
-2. 生成发行说明：版本、校验和、对应的提交、各个上游的版本和提交、自上一个发行版以来的提交。
+2. 发行说明只有一行：源码和许可证见 NOTICE.md，链接指向这一版对应的提交处的那个文件。
+   整体按 AGPL-3.0 发布，它要求在下载的地方说明源码在哪；源码怎么取、改了上游哪些地方都写在 NOTICE.md 里。
+   发行版列表要一眼看到下载，不放别的内容。
 3. 用 gh 创建发行版并把安装包传上去。同一个标签的发行版已经有了（重跑同一次构建）就替换里面的安装包；
    标签已经指向别的提交时不动它，直接报错——已经发出去的版本不能被盖掉。
+4. 以前各版的发行说明也改成同样的一行（各自指向自己那个提交处的 NOTICE.md），已经是这样的不动。
 
 用法：
     python3 scripts/publish_release.py <Hub.ipa，或者放着它的目录> [--dry-run]
@@ -40,8 +43,6 @@ VERSION_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+){0,3}")
 BUILD_PATTERN = re.compile(r"[0-9]+")
 # 本脚本发出来的标签：v版本号-构建号。
 TAG_PATTERN = re.compile(r"v[0-9]+(?:\.[0-9]+){0,3}-([0-9]+)")
-# 发行说明里最多列多少条提交。
-MAX_COMMITS = 40
 
 
 class ReleaseError(Exception):
@@ -152,6 +153,11 @@ def repository_url() -> str:
     return re.sub(r"^(https?://)[^/@]+@", r"\1", remote)
 
 
+def repository_slug(repo: str) -> str:
+    """「拥有者/仓库名」，调用 GitHub 接口时用。"""
+    return os.environ.get("GITHUB_REPOSITORY", "") or "/".join(repo.rstrip("/").split("/")[-2:])
+
+
 def release_tags(*extra: str) -> dict[str, int]:
     """本脚本发出来的那些标签，以及各自的构建号。"""
     tags: dict[str, int] = {}
@@ -163,125 +169,43 @@ def release_tags(*extra: str) -> dict[str, int]:
     return tags
 
 
-def commits_since(previous: str) -> list[tuple[str, str]]:
-    """从上一个发行版到现在的提交，新的在前。每一项是（完整的提交号，提交说明的第一行）。"""
-    output = git("log", "--no-merges", "--format=%H%x09%s", "refs/tags/{}..HEAD".format(previous))
-    commits = []
-    for line in output.splitlines():
-        sha, _, subject = line.partition("\t")
-        if sha:
-            commits.append((sha, subject.strip()))
-    return commits
-
-
-def upstreams() -> list[dict[str, str]]:
-    """作为子模块带进来的各个上游：名字、仓库地址、固定的版本、子模块指着的提交。不需要把子模块检出来。"""
-    versions = json.loads((ROOT / "upstream" / "versions.json").read_text(encoding="utf-8"))
-    config = git("config", "--file", ".gitmodules", "--get-regexp", r"^submodule\..*\.(path|url)$")
-    modules: dict[str, dict[str, str]] = {}
-    for line in config.splitlines():
-        key, _, value = line.partition(" ")
-        name, _, field = key[len("submodule."):].rpartition(".")
-        modules.setdefault(name, {})[field] = value.strip()
-
-    result = []
-    for module in modules.values():
-        path, url = module.get("path"), module.get("url")
-        if not path or not url:
-            continue
-        # 子模块在树里是一条「160000 commit <提交号> <路径>」。
-        entry = git("ls-tree", "HEAD", "--", path).split()
-        if len(entry) < 3 or entry[1] != "commit":
-            continue
-        name = path.rsplit("/", 1)[-1]
-        result.append({
-            "name": name,
-            "url": re.sub(r"\.git$", "", url),
-            "version": str(versions.get(name, "")),
-            "commit": entry[2],
-        })
-    return result
+def short(sha: str) -> str:
+    return sha[:7]
 
 
 # ---------------------------------------------------------------------------
 # 发行说明
 # ---------------------------------------------------------------------------
 
-def escape_markdown(text: str) -> str:
-    """提交说明、版本号这些是普通文字，不是 Markdown：把会被当成格式的字符转义掉。"""
-    text = text.replace("&", "&amp;")
-    text = re.sub(r"([\\`*_{}\[\]<>|~#])", r"\\\1", text)
-    # 「@名字」在 GitHub 上会通知到那个账号。在 @ 后面垫一个零宽空格，让它只是文字。
-    return text.replace("@", "@​")
+def build_notes(repo: str, commit: str) -> str:
+    """发行说明只有一行，链接指向这一版对应的提交处的 NOTICE.md。"""
+    return "源码和许可证见 [NOTICE.md]({}/blob/{}/NOTICE.md)。\n".format(repo, commit)
 
 
-def short(sha: str) -> str:
-    return sha[:7]
+def tidy_earlier_notes(repo: str, current: str) -> list[str]:
+    """把以前各版的发行说明也改成同样的一行，各自指向自己那个提交处的 NOTICE.md。返回改了的标签。
 
-
-def build_notes(*, repo: str, commit: str, version: str, build: str, info: dict, asset_name: str,
-                digest: str, size: int, previous: str | None, commits: list[tuple[str, str]],
-                modules: list[dict[str, str]]) -> str:
-    lines = [
-        "未签名的安装包，要自己签名之后才能安装。下载下面的 `{}`。".format(asset_name),
-        "",
-        "| 项目 | 值 |",
-        "| --- | --- |",
-        "| 版本 | {} ({}) |".format(version, build),
-    ]
-    minimum_os = info.get("MinimumOSVersion")
-    if minimum_os:
-        lines.append("| 最低系统 | iOS {} |".format(escape_markdown(str(minimum_os))))
-    bundle_id = info.get("CFBundleIdentifier")
-    if bundle_id:
-        lines.append("| 包名 | {} |".format(escape_markdown(str(bundle_id))))
-    lines += [
-        "| 大小 | {:.1f} MB |".format(size / 1048576),
-        "| SHA-256 | `{}` |".format(digest),
-        "| 对应的提交 | [`{}`]({}/commit/{}) |".format(short(commit), repo, commit),
-        "",
-    ]
-
-    run_id = os.environ.get("GITHUB_RUN_ID", "")
-    tested = "这一版在云端编译通过，并在模拟器上跑过了界面测试"
-    if run_id:
-        tested += "（[构建记录]({}/actions/runs/{})）".format(repo, run_id)
-    lines += [tested + "。界面测试不登录，登录之后的功能没有覆盖到。", ""]
-
-    if modules:
-        lines += ["### 里面的应用", "", "| 应用 | 上游版本 | 上游提交 |", "| --- | --- | --- |"]
-        for module in modules:
-            lines.append("| [{}]({}) | {} | [`{}`]({}/commit/{}) |".format(
-                escape_markdown(module["name"]), module["url"], escape_markdown(module["version"]),
-                short(module["commit"]), module["url"], module["commit"]))
-        lines.append("")
-
-    lines += ["### 这一版的改动", ""]
-    if previous is None:
-        lines.append("这是第一个发行版，之前的改动见[提交历史]({}/commits/{})。".format(repo, commit))
-    elif not commits:
-        lines.append("和上一个发行版 [{0}]({1}/releases/tag/{0}) 是同一份代码，只是重新构建了一次。".format(previous, repo))
-    else:
-        lines += ["自上一个发行版 [{0}]({1}/releases/tag/{0}) 以来的提交：".format(previous, repo), ""]
-        for sha, subject in commits[:MAX_COMMITS]:
-            lines.append("- {}（[`{}`]({}/commit/{})）".format(escape_markdown(subject), short(sha), repo, sha))
-        if len(commits) > MAX_COMMITS:
-            lines.append("- ……以及更早的 {} 个提交，见[完整的对比]({}/compare/{}...{})".format(
-                len(commits) - MAX_COMMITS, repo, previous, commit))
-    lines.append("")
-
-    lines += [
-        "### 源码和许可证",
-        "",
-        "整合后的整体按 [GNU AGPL-3.0]({0}/blob/{1}/LICENSE) 发布，上游项目的版权和许可信息见 "
-        "[NOTICE.md]({0}/blob/{1}/NOTICE.md)。".format(repo, commit),
-        "",
-        "这个安装包对应的源码，是本仓库在上面那个提交处的内容，加上表里几个上游在各自提交处的内容；"
-        "本仓库对上游的全部改动在 `patches/`、`bridges/` 和 `scripts/prepare.py` 里。"
-        "下面自动附带的 Source code 压缩包只有本仓库自己的文件，不含 `upstream/` 下几个上游的源码。",
-        "",
-    ]
-    return "\n".join(lines)
+    一次接口调用把发行版连同说明一起读回来，只改说明不一样的。读不出标签指着哪个提交的，跳过。
+    """
+    slug = repository_slug(repo)
+    releases = json.loads(gh("api", "repos/{}/releases?per_page=100".format(slug)) or "[]")
+    changed = []
+    for release in releases if isinstance(releases, list) else []:
+        if not isinstance(release, dict):
+            continue
+        tag = str(release.get("tag_name") or "")
+        if tag == current or not TAG_PATTERN.fullmatch(tag) or "id" not in release:
+            continue
+        try:
+            commit = git("rev-parse", "refs/tags/{}^{{commit}}".format(tag)).strip()
+        except ReleaseError:
+            continue
+        notes = build_notes(repo, commit)
+        if str(release.get("body") or "").strip() == notes.strip():
+            continue
+        gh("api", "--method", "PATCH", "repos/{}/releases/{}".format(slug, release["id"]), "-f", "body=" + notes)
+        changed.append(tag)
+    return changed
 
 
 # ---------------------------------------------------------------------------
@@ -348,29 +272,21 @@ def publish(argument: str, dry_run: bool) -> int:
             raise ReleaseError("标签 {} 已经有了，而且指向另一个提交 {}（现在是 {}）。不覆盖已经发出去的版本".format(
                 tag, short(tagged), short(commit)))
 
-    # 上一个发行版：历史上在这个提交之前、构建号比这次小的那些里最新的一个。
-    earlier = {name: number for name, number in release_tags("--merged", "HEAD").items() if number < build_number}
-    previous = max(earlier, key=earlier.__getitem__) if earlier else None
     # 重跑一次旧的构建时，不能把「最新」从更新的发行版手里抢回来。
     latest = all(number <= build_number for number in all_tags.values())
 
     digest, size = checksum(ipa)
-    notes = build_notes(
-        repo=repo, commit=commit, version=version, build=build, info=info, asset_name=ipa.name,
-        digest=digest, size=size, previous=previous,
-        commits=commits_since(previous) if previous else [],
-        modules=upstreams(),
-    )
+    notes = build_notes(repo, commit)
 
     print("标签：{}".format(tag))
     print("标题：{}".format(title))
     print("标为最新：{}".format("是" if latest else "否"))
-    print("上一个发行版：{}".format(previous or "没有，这是第一个"))
     print("安装包：{}（{:.1f} MB，SHA-256 {}）".format(ipa, size / 1048576, digest))
     print("===== 发行说明 =====")
     print(notes)
 
     if dry_run:
+        print("以前各版的发行说明也会改成同样的一行（各自指向自己那个提交处的 NOTICE.md）。")
         print("===== 试跑结束，没有创建任何东西 =====")
         return 0
 
@@ -392,6 +308,15 @@ def publish(argument: str, dry_run: bool) -> int:
         raise ReleaseError("发布之后核对出了问题：\n" + "\n".join(problems))
     if unchecked:
         annotate("warning", "发布之后没能核对", unchecked)
+
+    # 这一版已经发出去了，改旧版的说明出错只提醒，不算发布失败。
+    try:
+        tidied = tidy_earlier_notes(repo, tag)
+    except (ReleaseError, ValueError) as error:
+        tidied = []
+        annotate("warning", "没能改以前各版的发行说明", str(error).splitlines())
+    if tidied:
+        print("以前各版里改成一行说明的：{}".format("、".join(tidied)))
 
     page = "{}/releases/tag/{}".format(repo, tag)
     summary = [
