@@ -14,7 +14,7 @@ extension HomeClient {
     /// 顶部大卡片最多显示几个。
     private static let hubCarouselCount = 6
 
-    /// 顶部大卡片的内容：热门列表去掉 AI 作品后，按列表本身的顺序取前几个。
+    /// 顶部大卡片的内容：热门列表去掉 AI 作品和带着账号里屏蔽了的标签的画廊后，按列表本身的顺序取前几个。
     ///
     /// 上游的做法是从标题最长的十个里随机挑六个；这里改成「当前热门的前几名」。
     /// 同一个作品常有多个版本同时上热门，所以仍然按标题去重，这一点和上游一致。
@@ -22,6 +22,7 @@ extension HomeClient {
         Array(
             galleries
                 .hubRemovingAIGenerated()
+                .hubRemovingMyTagsHidden()
                 .removeDuplicates(by: \.trimmedTitle)
                 .prefix(hubCarouselCount)
         )

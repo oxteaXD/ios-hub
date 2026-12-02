@@ -68,7 +68,7 @@ index 5537ba4..126dda9 100644
          fetchFrontPageGalleries: { (host: GalleryHost, filter: AppModels.Filter) async throws(AppError) in
              let response = try await FrontPageGalleriesRequest(host: host, filter: filter).response()
 diff --git a/AppPackage/Sources/HomeFeature/HomeReducer+Body.swift b/AppPackage/Sources/HomeFeature/HomeReducer+Body.swift
-index 060a76c..118297f 100644
+index 060a76c..fec031b 100644
 --- a/AppPackage/Sources/HomeFeature/HomeReducer+Body.swift
 +++ b/AppPackage/Sources/HomeFeature/HomeReducer+Body.swift
 @@ -167,6 +167,16 @@ extension HomeReducer {
@@ -88,15 +88,16 @@ index 060a76c..118297f 100644
              // A vote's answer goes to the detail's own copy of the comment, with no fetch of the whole detail.
              case let .path(.element(
                  id: _, action: .gallery(.comments(.delegate(.commentVoted(gid, commentID, score, vote))))
-@@ -283,7 +293,11 @@ extension HomeReducer {
+@@ -283,7 +293,12 @@ extension HomeReducer {
                          state.toplistsLoadingState[catIndex] = .failed(.notFound)
                          return .none
                      }
-+                    // [Hub] 排行榜不显示 AI 作品，也不显示全局筛选里排除的分类。
++                    // [Hub] 排行榜不显示 AI 作品、全局筛选里排除的分类，以及带着账号里屏蔽了的标签的画廊。
 +                    // 站点的排行榜接口不支持筛选，所以拿到之后在这里筛。
                      state.toplistsGalleries[catIndex] = galleries
 +                        .hubRemovingAIGenerated()
 +                        .hubRemovingExcludedCategories(state.globalFilter)
++                        .hubRemovingMyTagsHidden()
                      return .none
                  case .failure(let error):
                      state.toplistsLoadingState[catIndex] = .failed(error)
@@ -127,10 +128,10 @@ index a0a5c14..226d93b 100644
              }
          }
 diff --git a/AppPackage/Sources/HomeFeature/Popular/PopularReducer.swift b/AppPackage/Sources/HomeFeature/Popular/PopularReducer.swift
-index eff1e70..8156d68 100644
+index eff1e70..1357074 100644
 --- a/AppPackage/Sources/HomeFeature/Popular/PopularReducer.swift
 +++ b/AppPackage/Sources/HomeFeature/Popular/PopularReducer.swift
-@@ -29,15 +29,27 @@ public struct PopularReducer: Sendable {
+@@ -29,15 +29,29 @@ public struct PopularReducer: Sendable {
          @SharedReader(.setting) public var setting: Setting
          @Presents public var destination: Destination.State?
          public var keyword = ""
@@ -141,7 +142,9 @@ index eff1e70..8156d68 100644
          var filteredGalleries: [Gallery] {
 -            guard !keyword.isEmpty else { return galleries }
 -            return galleries.filter({ $0.titleMatches(keyword) })
-+            let visible = hubShowsAIOnly ? galleries.hubKeepingAIGenerated() : galleries.hubRemovingAIGenerated()
++            // [Hub] 带着账号里屏蔽了的标签的画廊也去掉：站点的热门页不一定按屏蔽筛。
++            let visible = (hubShowsAIOnly ? galleries.hubKeepingAIGenerated() : galleries.hubRemovingAIGenerated())
++                .hubRemovingMyTagsHidden()
 +            guard !keyword.isEmpty else { return visible }
 +            return visible.filter({ $0.titleMatches(keyword) })
 +        }
@@ -185,7 +188,7 @@ index d1a94c2..bcc0430 100644
  
      private func toolbar() -> some ToolbarContent {
 diff --git a/AppPackage/Sources/HomeFeature/Toplists/ToplistsReducer.swift b/AppPackage/Sources/HomeFeature/Toplists/ToplistsReducer.swift
-index 4a6d802..f9e0983 100644
+index 4a6d802..6aa61f4 100644
 --- a/AppPackage/Sources/HomeFeature/Toplists/ToplistsReducer.swift
 +++ b/AppPackage/Sources/HomeFeature/Toplists/ToplistsReducer.swift
 @@ -25,6 +25,8 @@ public struct ToplistsReducer: Sendable {
@@ -197,33 +200,36 @@ index 4a6d802..f9e0983 100644
          public var keyword = ""
          public var jumpPageIndex = ""
          @Presents public var alert: AppAlertState<Alert>?
-@@ -32,8 +34,13 @@ public struct ToplistsReducer: Sendable {
+@@ -32,8 +34,14 @@ public struct ToplistsReducer: Sendable {
          public var type: ToplistsType = .yesterday
  
          var filteredGalleries: [Gallery]? {
 -            guard !keyword.isEmpty else { return galleries }
 -            return galleries?.filter({ $0.titleMatches(keyword) })
-+            // [Hub] 排行榜不显示 AI 作品，也不显示全局筛选里排除的分类。
++            // [Hub] 排行榜不显示 AI 作品、全局筛选里排除的分类，以及带着账号里屏蔽了的标签的画廊。
 +            // 站点的排行榜接口不支持筛选，所以在显示时筛。
 +            let visible = galleries?
 +                .hubRemovingAIGenerated()
 +                .hubRemovingExcludedCategories(globalFilter)
++                .hubRemovingMyTagsHidden()
 +            guard !keyword.isEmpty else { return visible }
 +            return visible?.filter({ $0.titleMatches(keyword) })
          }
  
          public var rawGalleries = [ToplistsType: [Gallery]]()
 diff --git a/AppPackage/Sources/NetworkingFeature/Request+GalleryTitles.swift b/AppPackage/Sources/NetworkingFeature/Request+GalleryTitles.swift
-index e73b311..64d6f42 100644
+index e73b311..f17dc6b 100644
 --- a/AppPackage/Sources/NetworkingFeature/Request+GalleryTitles.swift
 +++ b/AppPackage/Sources/NetworkingFeature/Request+GalleryTitles.swift
-@@ -24,6 +24,9 @@ extension Request {
+@@ -24,6 +24,11 @@ extension Request {
              var result = gallery
              result.title = source.title
              result.jpnTitle = source.jpnTitle
 +            // [Hub] 列表页面只显示一部分标签，AI 标签经常不在其中。元数据里的标签是完整的，
 +            // 把 AI 标签补进列表项，后面各处才能可靠地判断一个画廊是不是 AI 作品。
 +            result.hubAdoptAIGeneratedTag(from: source)
++            // [Hub] 完整标签另外记一份，排行榜、热门判断「带没带屏蔽的标签」时用（见 HubGalleryTagIndex）。
++            HubGalleryTagIndex.record(source)
              return result
          }
      }

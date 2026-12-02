@@ -53,7 +53,11 @@ enum EhPandaModule {
             _ = startIfNeeded()
         },
         makeRootView: {
-            AnyView(AppFeature.RootView(appDelegate: startIfNeeded()))
+            AnyView(
+                AppFeature.RootView(appDelegate: startIfNeeded())
+                    // 账号里的「我的标签」（订阅、屏蔽）：装上去站点读写的那一层，登录了就按需刷新一遍。
+                    .task { await HubEhPandaMyTags.start() }
+            )
         },
         scenePhaseDidChange: { phase in
             if let delegate = appDelegate {

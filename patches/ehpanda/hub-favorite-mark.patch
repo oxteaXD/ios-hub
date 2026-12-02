@@ -163,8 +163,8 @@ index 76d8650..6c86787 100644
              // the post-login setup.
              case .path(.element(id: _, action: .login(.loginDone))):
                  return .merge(
-+                    // [Hub] 登录之后可能已经换了账号，以前记下的收藏不能留着（见 HubFavorites）。
-+                    .run(operation: { _ in HubFavorites.forgetAll() }),
++                    // [Hub] 登录之后可能已经换了账号，以前记下的收藏和「我的标签」不能留着（见 HubAccountScope）。
++                    .run(operation: { _ in HubAccountScope.forgetAll() }),
                      .run(operation: { _ in cookieClient.removeYay() }),
                      .run(operation: { _ in cookieClient.syncExCookies() }),
                      .run(operation: { _ in cookieClient.fulfillAnotherHostField() }),
@@ -172,8 +172,8 @@ index 76d8650..6c86787 100644
                  state.$user.withLock({ $0 = User() })
                  return .merge(
                      .run(operation: { _ in cookieClient.clearAll() }),
-+                    // [Hub] 退出登录：记下的收藏属于这个账号，一起清掉（见 HubFavorites）。
-+                    .run(operation: { _ in HubFavorites.forgetAll() }),
++                    // [Hub] 退出登录：记下的收藏和「我的标签」属于这个账号，一起清掉（见 HubAccountScope）。
++                    .run(operation: { _ in HubAccountScope.forgetAll() }),
                      .run(operation: { _ in await libraryClient.removeAllCachedImages() }),
                      .run { _ in logger.notice("Logged out.") }
                  )

@@ -1,0 +1,271 @@
+diff --git a/AppPackage/Sources/AppComponents/TagCloudView.swift b/AppPackage/Sources/AppComponents/TagCloudView.swift
+index ebe039e..158cccb 100644
+--- a/AppPackage/Sources/AppComponents/TagCloudView.swift
++++ b/AppPackage/Sources/AppComponents/TagCloudView.swift
+@@ -1,3 +1,4 @@
++public import AppModels
+ import AppTools
+ import Kingfisher
+ import SFSafeSymbols
+@@ -39,10 +40,14 @@ public struct TagCloudCell: View {
+     private let padding: EdgeInsets
+     private let textColor: Color
+     private let backgroundColor: Color
++    // [Hub] 这个标签在账号「我的标签」里的状态（见 AppModels 的 HubMyTags）：订阅了的前面加一个黄色小铃铛，
++    // 屏蔽了的字变灰、加删除线。
++    private let hubMark: HubTagMark
+ 
+     public init(
+         text: String, imageURL: URL?, showsImages: Bool, font: Font,
+-        padding: EdgeInsets, textColor: Color, backgroundColor: Color
++        padding: EdgeInsets, textColor: Color, backgroundColor: Color,
++        hubMark: HubTagMark = .none
+     ) {
+         self.text = text
+         self.imageURL = imageURL
+@@ -51,6 +56,7 @@ public struct TagCloudCell: View {
+         self.padding = padding
+         self.textColor = textColor
+         self.backgroundColor = backgroundColor
++        self.hubMark = hubMark
+     }
+ 
+     /// A chip is a badge, not prose on a line of its own, so its text keeps a budget instead of
+@@ -65,7 +71,14 @@ public struct TagCloudCell: View {
+ 
+     public var body: some View {
+         HStack(spacing: 2) {
++            if hubMark == .watched {
++                Image(systemSymbol: .bellFill)
++                    .imageScale(.small)
++                    .foregroundStyle(Color.hubFavoriteYellow)
++                    .accessibilityHidden(true)
++            }
+             Text(showsImages ? text : text.emojisRipped)
++                .strikethrough(hubMark == .hidden)
+             if let imageURL = imageURL, showsImages {
+                 // The chip's text is what names it; the tag image is decoration, and the spacer
+                 // that reserves its space would otherwise be announced by its symbol name.
+@@ -82,7 +95,7 @@ public struct TagCloudCell: View {
+         // a tag that wraps inside its chip reads leading-aligned like every other wrapped text.
+         // Single lines, which are all there are at and below the default size, are unaffected.
+         .multilineTextAlignment(.leading)
+-        .foregroundStyle(textColor)
++        .foregroundStyle(hubMark == .hidden ? Color.secondary : textColor)
+         .padding(padding)
+         .background(backgroundColor)
+         .clipShape(.rect(cornerRadius: 5))
+diff --git a/AppPackage/Sources/DetailFeature/DetailView+Subviews.swift b/AppPackage/Sources/DetailFeature/DetailView+Subviews.swift
+index 40b447d..a3724ff 100644
+--- a/AppPackage/Sources/DetailFeature/DetailView+Subviews.swift
++++ b/AppPackage/Sources/DetailFeature/DetailView+Subviews.swift
+@@ -4,12 +4,15 @@ import AppModels
+ import AppTools
+ import ComposableArchitecture
+ import CookieClient
++import Dependencies
++import HapticsClient
+ import Kingfisher
+ import Resources
+ import SFSafeSymbols
+ import SFSafeSymbolsExt
+ import SwiftUI
+ import TagTranslationFeature
++import UIKit
+ 
+ // MARK: DescriptionSection
+ struct DescriptionSection: View {
+@@ -368,6 +371,13 @@ struct ActionSection: View {
+ 
+ // MARK: TagsSection
+ struct TagsSection: View {
++    // [Hub] 账号「我的标签」（订阅、屏蔽，见 AppModels 的 HubMyTags）：登录了才去站点刷新；
++    // 长按菜单里改了没改成，在这里弹提示框。两个状态不写 private：带初始值的 private 属性会让
++    // 自动生成的构造方法也变成 private，DetailView.swift 就构造不了这一节了。
++    @SharedReader(.didLogin) private var didLogin: Bool
++    @State var hubShowsFailure = false
++    @State var hubFailureMessage = ""
++
+     let tags: [GalleryTag]
+     let showsImages: Bool
+     let voteTagAction: (String, Int) -> Void
+@@ -385,11 +395,24 @@ struct TagsSection: View {
+                     voteTagAction: voteTagAction,
+                     navigateSearchAction: navigateSearchAction,
+                     navigateTagDetailAction: navigateTagDetailAction,
+-                    translateAction: translateAction
++                    translateAction: translateAction,
++                    hubFailureAction: { message in
++                        hubFailureMessage = message
++                        hubShowsFailure = true
++                    }
+                 )
+             }
+         }
+         .padding(.horizontal)
++        .task(id: didLogin) {
++            guard didLogin else { return }
++            await HubMyTags.shared.refresh()
++        }
++        .alert(Text(verbatim: "没能改成"), isPresented: $hubShowsFailure) {
++            Button(role: .cancel) {} label: { Text(verbatim: "好") }
++        } message: {
++            Text(verbatim: hubFailureMessage)
++        }
+     }
+ }
+ 
+@@ -407,6 +430,10 @@ extension TagsSection {
+         let navigateSearchAction: (String, TagNamespace?) -> Void
+         let navigateTagDetailAction: (TagDetail) -> Void
+         let translateAction: (String) -> TagTranslationLookup
++        // [Hub] 改订阅、屏蔽没改成时，交给 TagsSection 弹提示框。
++        let hubFailureAction: (String) -> Void
++
++        @Dependency(\.hapticsClient) private var hapticsClient
+ 
+         private var reversedPrimary: Color { colorScheme == .light ? .white : .black }
+         private var backgroundColor: Color { Color(uiColor: .systemGray5) }
+@@ -458,6 +485,8 @@ extension TagsSection {
+         @ContentBuilder
+         private func tagContentView(content: GalleryTag.Content) -> some View {
+             let translation = translateAction(content.rawNamespace + content.text).translation
++            let hubName = HubTagName.make(namespace: content.rawNamespace, text: content.text)
++            let hubMark = HubMyTags.shared.mark(of: hubName)
+             Button {
+                 navigateSearchAction(content.serachKeyword(tag: tag), tag.namespace)
+             } label: {
+@@ -466,9 +495,13 @@ extension TagsSection {
+                     imageURL: translation?.valueImageURL,
+                     showsImages: showsImages,
+                     font: .subheadline, padding: padding, textColor: .primary,
+-                    backgroundColor: backgroundColor
++                    backgroundColor: backgroundColor,
++                    hubMark: hubMark
+                 )
+             }
++            // [Hub] 正在改订阅、屏蔽的标签先变淡，改完再恢复；读屏时报出订阅、屏蔽的状态。
++            .opacity(HubMyTags.shared.isPending(hubName) ? 0.4 : 1)
++            .accessibilityValue(Self.hubAccessibilityValue(hubMark))
+             .contextMenu {
+                 tagContextMenu(content: content, translation: translation)
+             }
+@@ -495,6 +528,10 @@ extension TagsSection {
+             if didLogin {
+                 tagVoteButtons(content: content)
+             }
++            // [Hub] 订阅、屏蔽：写进账号的「我的标签」，和网页、安卓端是同一份（见 AppModels 的 HubMyTags）。
++            if didLogin || HubMyTags.shared.showsMenuWithoutLogin {
++                hubMyTagsButtons(content: content)
++            }
+         }
+ 
+         @ContentBuilder
+@@ -522,6 +559,51 @@ extension TagsSection {
+                 }
+             }
+         }
++
++        // [Hub] 长按菜单里的「订阅」「屏蔽」。站点上两者是互斥的：点了一个，另一个自动取消。
++        @ContentBuilder
++        private func hubMyTagsButtons(content: GalleryTag.Content) -> some View {
++            let name = HubTagName.make(namespace: content.rawNamespace, text: content.text)
++            let mark = HubMyTags.shared.mark(of: name)
++            Divider()
++            Button {
++                hubSetMark(name, to: mark == .watched ? .none : .watched)
++            } label: {
++                Label {
++                    Text(verbatim: mark == .watched ? "取消订阅" : "订阅")
++                } icon: {
++                    Image(systemSymbol: mark == .watched ? .bellSlash : .bell)
++                }
++            }
++            Button {
++                hubSetMark(name, to: mark == .hidden ? .none : .hidden)
++            } label: {
++                Label {
++                    Text(verbatim: mark == .hidden ? "取消屏蔽" : "屏蔽")
++                } icon: {
++                    Image(systemSymbol: mark == .hidden ? .eye : .eyeSlash)
++                }
++            }
++        }
++
++        private func hubSetMark(_ name: String, to mark: HubTagMark) {
++            Task {
++                if let failure = await HubMyTags.shared.set(name, to: mark) {
++                    hapticsClient.generateNotificationFeedback(.error)
++                    hubFailureAction(failure)
++                } else {
++                    hapticsClient.generateNotificationFeedback(.success)
++                }
++            }
++        }
++
++        private static func hubAccessibilityValue(_ mark: HubTagMark) -> String {
++            switch mark {
++            case .watched: "已订阅"
++            case .hidden: "已屏蔽"
++            case .none: ""
++            }
++        }
+     }
+ }
+ 
+diff --git a/AppPackage/Sources/HomeFeature/Watched/WatchedView.swift b/AppPackage/Sources/HomeFeature/Watched/WatchedView.swift
+index 9011b5c..b55bee6 100644
+--- a/AppPackage/Sources/HomeFeature/Watched/WatchedView.swift
++++ b/AppPackage/Sources/HomeFeature/Watched/WatchedView.swift
+@@ -8,12 +8,15 @@ import FiltersFeature
+ import GalleryListComponents
+ import QuickSearchFeature
+ import Resources
++import SFSafeSymbols
+ import SwiftUI
+ import TagTranslationFeature
+ 
+ struct WatchedView: View {
+     @SharedReader(.didLogin) private var didLogin: Bool
+     @Bindable private var store: StoreOf<WatchedReducer>
++    // [Hub] 右上角铃铛打开的「我的标签」列表（订阅、屏蔽），见 AppComponents 的 HubMyTagsListView。
++    @State private var hubShowsMyTags = false
+ 
+     init(store: StoreOf<WatchedReducer>) {
+         self.store = store
+@@ -48,6 +51,18 @@ struct WatchedView: View {
+             )
+             .privacyMask()
+         }
++        .sheet(isPresented: $hubShowsMyTags) {
++            HubMyTagsListView(
++                translateAction: {
++                    store.tagTranslator.lookup(word: $0, returnOriginal: !store.setting.translateTags)
++                },
++                searchAction: { keyword in
++                    hubShowsMyTags = false
++                    store.send(.fetchGalleries(keyword))
++                }
++            )
++            .privacyMask()
++        }
+         .searchable(text: $store.keyword, placement: .navigationBarDrawer)
+         .searchSuggestions {
+             TagSuggestionView(
+@@ -87,6 +102,16 @@ struct WatchedView: View {
+     }
+ 
+     @ContentBuilder private func toolbar() -> some ToolbarContent {
++        ToolbarItem(placement: .topBarTrailing) {
++            if didLogin {
++                Button {
++                    hubShowsMyTags = true
++                } label: {
++                    Label { Text(verbatim: "我的标签") } icon: { Image(systemSymbol: .bell) }
++                }
++                .accessibilityIdentifier("hub.myTags.open")
++            }
++        }
+         ToolbarItem(placement: .topBarTrailing) {
+             GalleryLayoutPicker(scope: .watched)
+         }

@@ -85,8 +85,8 @@ private struct HubRibbonShape: Shape {
 
 extension Color {
     /// 收藏书签的黄色。浅色界面下用偏琥珀的黄（#F5B300），纯黄在亮的地方显得发虚；
-    /// 深色界面下用亮一些的黄（#FFD60A）。
-    fileprivate static let hubFavoriteYellow = Color(uiColor: UIColor { traits in
+    /// 深色界面下用亮一些的黄（#FFD60A）。详情页里订阅了的标签前面那个小铃铛也用它（TagCloudCell）。
+    public static let hubFavoriteYellow = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 1.0, green: 0.84, blue: 0.04, alpha: 1)
             : UIColor(red: 0.96, green: 0.70, blue: 0.0, alpha: 1)

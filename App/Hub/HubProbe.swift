@@ -18,6 +18,9 @@ enum HubProbe {
         case "ehFavoriteMark":
             // EhPanda 列表里已收藏画廊的黄色书签。页面本身在 EhPanda 那一侧（bridges/ehpanda）。
             return HubEhPandaProbes.favoriteMark()
+        case "ehMyTags":
+            // EhPanda 长按标签的「订阅」「屏蔽」和「我的标签」列表，接的是假站点。页面本身在 EhPanda 那一侧。
+            return HubEhPandaProbes.myTags()
         case "bikaFlow":
             // 哔咔的界面，接口换成假数据，从登录页开始。
             return BikaProbe.flow()

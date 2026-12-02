@@ -318,6 +318,97 @@ final class HubUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
     }
 
+    /// 长按详情页里的标签可以订阅、屏蔽（写进账号的「我的标签」，和网页、安卓端是同一份）。
+    /// 真站点要登录，测试到不了；这里用测试页面：两个假标签，接的是记在内存里的假站点。
+    /// 先看自检（解析、交给站点的表单、改动、存盘、筛选），再真正长按、点菜单，看标签上的标记跟着变；
+    /// 最后打开「我的标签」列表：点订阅的那一行会去搜这个标签，左滑能取消屏蔽。
+    @MainActor
+    func testEhPandaMyTagsSubscribeAndHide() throws {
+        let app = makeApp(["-hub.autoEnterLastModule", "NO", "-hub.probe", "ehMyTags"])
+        app.launch()
+
+        let selfCheck = element("probe.myTags.selfCheck", in: app)
+        let state = element("probe.myTags.state", in: app)
+        XCTAssertTrue(
+            waitUntil(timeout: 90) { state.exists && state.label == "已就绪" },
+            "没有打开订阅和屏蔽的测试页面，或者它没有准备好"
+        )
+        let conclusion = selfCheck.exists ? selfCheck.label : "读不到自检结果"
+        print("HUBUI|EhPanda 订阅和屏蔽|\(conclusion)")
+        XCTAssertTrue(conclusion.hasPrefix("我的标签自检："), "自检没有跑完")
+        XCTAssertFalse(conclusion.contains("=否"), "自检里有不对的地方：\(conclusion)")
+        XCTAssertFalse(conclusion.contains("没能"), "自检没能跑起来：\(conclusion)")
+
+        func tag(_ text: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label == %@", text)).firstMatch
+        }
+        func value(of element: XCUIElement) -> String {
+            (element.value as? String) ?? ""
+        }
+        func choose(_ item: String, on text: String) {
+            tag(text).press(forDuration: 1.5)
+            let menuItem = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", item))
+                .firstMatch
+            XCTAssertTrue(menuItem.waitForExistence(timeout: 10), "长按「\(text)」之后，菜单里没有「\(item)」")
+            menuItem.tap()
+        }
+
+        let one = tag("hub probe one")
+        let two = tag("hub probe two")
+        XCTAssertTrue(one.waitForExistence(timeout: 15), "测试页面上没有假标签")
+        XCTAssertTrue(value(of: one).isEmpty, "还没订阅也没屏蔽的标签，不应该带着状态")
+
+        choose("订阅", on: "hub probe one")
+        XCTAssertTrue(waitUntil(timeout: 15) { value(of: one) == "已订阅" }, "点了「订阅」之后，标签没有变成已订阅")
+        print("HUBUI|EhPanda 订阅和屏蔽|长按标签点「订阅」：标签标成了已订阅")
+
+        // 订阅和屏蔽互斥：已订阅的再点「屏蔽」，订阅自动取消。
+        choose("屏蔽", on: "hub probe one")
+        XCTAssertTrue(
+            waitUntil(timeout: 15) { value(of: one) == "已屏蔽" },
+            "已订阅的标签点了「屏蔽」之后，没有变成已屏蔽"
+        )
+        print("HUBUI|EhPanda 订阅和屏蔽|已订阅的再点「屏蔽」：变成了已屏蔽")
+
+        choose("订阅", on: "hub probe two")
+        XCTAssertTrue(waitUntil(timeout: 15) { value(of: two) == "已订阅" }, "第二个标签点了「订阅」之后，没有变成已订阅")
+
+        // 「我的标签」列表：订阅、屏蔽各一个。
+        element("probe.myTags.openList", in: app).tap()
+        let watchedRow = element("hub.myTags.row.female:hub probe two", in: app)
+        let hiddenRow = element("hub.myTags.row.female:hub probe one", in: app)
+        XCTAssertTrue(watchedRow.waitForExistence(timeout: 15), "「我的标签」列表里没有订阅了的标签")
+        XCTAssertTrue(hiddenRow.exists, "「我的标签」列表里没有屏蔽了的标签")
+        report("我的标签列表（假数据）", app)
+
+        // 点订阅的那一行：关掉列表，去搜这个标签。
+        watchedRow.tap()
+        let lastSearch = element("probe.myTags.lastSearch", in: app)
+        XCTAssertTrue(
+            waitUntil(timeout: 15) { lastSearch.label == "搜索：female:\"hub probe two$\"" },
+            "点了列表里订阅的那一行，没有去搜这个标签（现在是：\(lastSearch.label)）"
+        )
+        print("HUBUI|EhPanda 订阅和屏蔽|点列表里订阅的那一行：\(lastSearch.label)")
+
+        // 左滑（从右往左）取消屏蔽。
+        element("probe.myTags.openList", in: app).tap()
+        XCTAssertTrue(hiddenRow.waitForExistence(timeout: 15), "再打开列表，屏蔽了的标签不见了")
+        hiddenRow.swipeLeft()
+        let unhide = app.buttons.matching(NSPredicate(format: "label == %@", "取消屏蔽")).firstMatch
+        XCTAssertTrue(unhide.waitForExistence(timeout: 10), "左滑屏蔽了的那一行，没有出现「取消屏蔽」")
+        unhide.tap()
+        XCTAssertTrue(waitUntil(timeout: 15) { !hiddenRow.exists }, "点了「取消屏蔽」之后，那一行还在")
+        app.buttons.matching(NSPredicate(format: "label == %@", "关闭")).firstMatch.tap()
+        XCTAssertTrue(
+            waitUntil(timeout: 15) { !watchedRow.exists && value(of: one).isEmpty },
+            "在列表里取消屏蔽之后，详情页上的标签还带着屏蔽的标记"
+        )
+        print("HUBUI|EhPanda 订阅和屏蔽|列表里左滑取消屏蔽：详情页上的标签跟着恢复了")
+
+        XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
+    }
+
     /// 哔咔的界面要自己给请求签名。这里拿几组固定的输入算一遍请求头，和记下的答案逐项比较。
     /// 答案的来历见 `BikaSignatureCheck`：上游客户端的代码还在安装包里的时候两边对过，一字不差；
     /// 它去掉之后，记下的是同一个算法在别处算出来的结果。
@@ -377,7 +468,14 @@ final class HubUITests: XCTestCase {
         // 列表：第一页出来了；往下滑，第二页自动取回来。
         let firstComic = element("bika.comic.mock-1", in: app)
         for attempt in 1...3 {
-            category.tap()
+            // 上一次其实已经进了列表、只是列表出来得慢时，分类已经不在屏幕上了；
+            // 这时再点它会让测试直接失败，所以只在它还点得到的时候点。
+            if firstComic.exists {
+                break
+            }
+            if category.exists, category.isHittable {
+                category.tap()
+            }
             if firstComic.waitForExistence(timeout: 15) {
                 break
             }
