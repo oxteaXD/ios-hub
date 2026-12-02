@@ -7,6 +7,7 @@
 // 加和删之后站点回的就是改完的这一组（中间可能先跳转一次，URLSession 会自己跟过去）。
 
 public import AppModels
+import AppTools
 public import Foundation
 import Kanna
 import ParserFeature
@@ -108,9 +109,12 @@ struct HubMyTagsRequest: Request {
     let urlSession: URLSession
 
     func response() async throws(AppError) -> HubMyTagsReply {
-        let url = Defaults.URL.myTags(host: host)
-            .appending(queryItems: [URLQueryItem(name: "tagset", value: String(tagSet))])
-        var request = URLRequest(url: url)
+        // 地址是 mytags?tagset=<组>。查询参数用 URLComponents 拼，不用 appending(queryItems:)：
+        // AppTools 和 Foundation 各有一个同名同参数的，两个模块都引入时让编译器去挑不稳妥。
+        let base = Defaults.URL.myTags(host: host)
+        var components = URLComponents(url: base, resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "tagset", value: String(tagSet))]
+        var request = URLRequest(url: components?.url ?? base)
         if let form {
             request.httpMethod = "POST"
             request.httpBody = Data(form.utf8)
