@@ -6,7 +6,7 @@ public import AppModels
 import SFSafeSymbols
 public import SwiftUI
 
-/// 账号里订阅和屏蔽的全部标签。
+/// 账号里订阅和屏蔽的全部标签，以及站点设置里屏蔽的上传者。
 ///
 /// 点订阅的那一行：关掉列表，在「关注」里搜这个标签。左滑（从右往左）取消订阅、取消屏蔽；
 /// 只用行尾那一侧的滑动操作，从左边缘往右滑还是返回。下拉从站点重新读一遍。
@@ -36,7 +36,7 @@ public struct HubMyTagsListView: View {
             List {
                 if myTags.refreshFailed {
                     Section {
-                        Text(verbatim: "没能从站点读到最新的订阅，下拉再试一次。")
+                        Text(verbatim: "没能从站点读到最新的名单，下拉再试一次。")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -87,9 +87,32 @@ public struct HubMyTagsListView: View {
                 } footer: {
                     Text(verbatim: "屏蔽的标签不会出现在搜索结果里。排行榜和热门里也会去掉，要等它们刷新一次。")
                 }
+                Section {
+                    if myTags.excludedUploaders.isEmpty {
+                        Text(verbatim: "还没有屏蔽的上传者。在画廊详情页里长按上传者的名字就能屏蔽。")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(myTags.excludedUploaders, id: \.self) { name in
+                        uploaderRow(name)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("hub.myTags.uploader.\(name)")
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    unsetUploader(name)
+                                } label: {
+                                    Label { Text(verbatim: "取消屏蔽") } icon: { Image(systemSymbol: .eye) }
+                                }
+                            }
+                    }
+                } header: {
+                    Text(verbatim: "屏蔽的上传者")
+                } footer: {
+                    Text(verbatim: "存在站点设置的「屏蔽的上传者」里，和 EhPanda 设置页里那个名单是同一份。搜索、首页、关注里不会再出现他们的画廊，排行榜和热门要等刷新一次。这份名单跟着 EhPanda 自己的设置档，网页和别的 App 默认不跟着变。")
+                }
             }
             .overlay {
-                if myTags.isRefreshing, myTags.watchedTags.isEmpty, myTags.hiddenTags.isEmpty {
+                if myTags.isRefreshing, myTags.watchedTags.isEmpty, myTags.hiddenTags.isEmpty,
+                   myTags.excludedUploaders.isEmpty {
                     ProgressView()
                 }
             }
@@ -122,6 +145,27 @@ public struct HubMyTagsListView: View {
                 showsFailure = true
             }
         }
+    }
+
+    /// 把上传者移出站点设置里的「屏蔽的上传者」。没改成就弹提示框说原因。
+    private func unsetUploader(_ name: String) {
+        Task {
+            if let failure = await myTags.setUploader(name, excluded: false) {
+                failureMessage = failure
+                showsFailure = true
+            }
+        }
+    }
+
+    private func uploaderRow(_ name: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemSymbol: .personCropCircleFillBadgeXmark)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(verbatim: name)
+                .foregroundStyle(.primary)
+        }
+        .opacity(myTags.isUploaderPending(name) ? 0.4 : 1)
     }
 
     @ViewBuilder

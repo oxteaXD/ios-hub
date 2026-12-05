@@ -1,7 +1,8 @@
 // 这个文件不属于 EhPanda 上游。
 // 它由宿主工程的 scripts/prepare.py 在构建前复制进 DetailFeature 模块，只在调试构建里有内容：
-// 给宿主的界面测试用的页面，摆出详情页里那一节标签（两个假标签），接上假站点（HubFakeMyTagsSite），
-// 测试长按菜单里的「订阅」「屏蔽」、标签上的标记，以及「我的标签」列表。
+// 给宿主的界面测试用的页面，摆出详情页里那一节标签（两个假标签）和上传者的名字（一个假上传者），
+// 接上假站点（HubFakeMyTagsSite），测试长按菜单里的「订阅」「屏蔽」「屏蔽上传者」、标签和名字上的标记，
+// 以及「我的标签」列表。
 // 不设假的登录 cookie（会影响别的测试），而是打开 HubMyTags 的探针开关，让没登录也显示这两项菜单。
 
 #if DEBUG
@@ -55,6 +56,11 @@ public struct HubMyTagsProbeView: View {
                             navigateTagDetailAction: { _ in },
                             translateAction: { .init(text: $0, translation: nil) }
                         )
+                        // 详情页顶部上传者的名字，样式照 HeaderSection 里那样。
+                        HubUploaderButton(name: "hub probe uploader", action: {})
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 20)
                     }
                 }
                 .padding(.vertical)

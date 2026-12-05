@@ -409,6 +409,69 @@ final class HubUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
     }
 
+    /// 长按详情页里上传者的名字可以屏蔽（写进站点设置里的「屏蔽的上传者」）。真站点要登录，测试到不了；
+    /// 这里用和上面同一个测试页面，摆的是详情页用的那个上传者按钮，接的是记在内存里的假站点。
+    /// 屏蔽之后名字标成已屏蔽，「我的标签」列表里多出这个上传者；在列表里左滑能取消，长按菜单里也能取消。
+    @MainActor
+    func testEhPandaBlockUploaderByLongPress() throws {
+        let app = makeApp(["-hub.autoEnterLastModule", "NO", "-hub.probe", "ehMyTags"])
+        app.launch()
+
+        let state = element("probe.myTags.state", in: app)
+        XCTAssertTrue(
+            waitUntil(timeout: 90) { state.exists && state.label == "已就绪" },
+            "没有打开订阅和屏蔽的测试页面，或者它没有准备好"
+        )
+        let selfCheck = element("probe.myTags.selfCheck", in: app)
+        let conclusion = selfCheck.exists ? selfCheck.label : "读不到自检结果"
+        XCTAssertTrue(conclusion.contains("上传者："), "自检里没有上传者那一项：\(conclusion)")
+
+        let uploader = app.buttons.matching(NSPredicate(format: "label == %@", "hub probe uploader")).firstMatch
+        func value() -> String {
+            (uploader.value as? String) ?? ""
+        }
+        func choose(_ item: String) {
+            uploader.press(forDuration: 1.5)
+            let menuItem = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", item))
+                .firstMatch
+            XCTAssertTrue(menuItem.waitForExistence(timeout: 10), "长按上传者的名字之后，菜单里没有「\(item)」")
+            menuItem.tap()
+        }
+        XCTAssertTrue(uploader.waitForExistence(timeout: 15), "测试页面上没有上传者的名字")
+        XCTAssertTrue(value().isEmpty, "还没屏蔽的上传者，不应该带着状态")
+
+        choose("屏蔽上传者")
+        XCTAssertTrue(waitUntil(timeout: 15) { value() == "已屏蔽" }, "点了「屏蔽上传者」之后，名字没有标成已屏蔽")
+        print("HUBUI|EhPanda 屏蔽上传者|长按上传者的名字点「屏蔽上传者」：名字标成了已屏蔽")
+
+        // 「我的标签」列表里多了这个上传者；左滑（从右往左）取消屏蔽。
+        element("probe.myTags.openList", in: app).tap()
+        let row = element("hub.myTags.uploader.hub probe uploader", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "「我的标签」列表里没有屏蔽了的上传者")
+        report("我的标签列表里屏蔽的上传者（假数据）", app)
+        row.swipeLeft()
+        let unblock = app.buttons.matching(NSPredicate(format: "label == %@", "取消屏蔽")).firstMatch
+        XCTAssertTrue(unblock.waitForExistence(timeout: 10), "左滑屏蔽了的上传者，没有出现「取消屏蔽」")
+        unblock.tap()
+        XCTAssertTrue(waitUntil(timeout: 15) { !row.exists }, "点了「取消屏蔽」之后，那一行还在")
+        app.buttons.matching(NSPredicate(format: "label == %@", "关闭")).firstMatch.tap()
+        XCTAssertTrue(
+            waitUntil(timeout: 15) { value().isEmpty },
+            "在列表里取消屏蔽之后，名字上还带着屏蔽的标记"
+        )
+        print("HUBUI|EhPanda 屏蔽上传者|列表里左滑取消屏蔽：名字上的标记跟着去掉了")
+
+        // 长按菜单里也能取消：再屏蔽一次，菜单里那一项变成「取消屏蔽上传者」。
+        choose("屏蔽上传者")
+        XCTAssertTrue(waitUntil(timeout: 15) { value() == "已屏蔽" }, "第二次屏蔽之后，名字没有标成已屏蔽")
+        choose("取消屏蔽上传者")
+        XCTAssertTrue(waitUntil(timeout: 15) { value().isEmpty }, "长按菜单里点了「取消屏蔽上传者」之后，名字上还带着屏蔽的标记")
+        print("HUBUI|EhPanda 屏蔽上传者|长按菜单里点「取消屏蔽上传者」：标记去掉了")
+
+        XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
+    }
+
     /// 哔咔的界面要自己给请求签名。这里拿几组固定的输入算一遍请求头，和记下的答案逐项比较。
     /// 答案的来历见 `BikaSignatureCheck`：上游客户端的代码还在安装包里的时候两边对过，一字不差；
     /// 它去掉之后，记下的是同一个算法在别处算出来的结果。

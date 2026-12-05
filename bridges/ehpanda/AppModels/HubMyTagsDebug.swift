@@ -7,19 +7,23 @@
 import Foundation
 
 /// 记在内存里的假站点，照真站点的规矩办事：同一个标签只留一条；订阅和屏蔽互斥；一组满了就拒绝；改完返回整组。
+/// 「屏蔽的上传者」也照站点设置那一栏的规矩：不分大小写、最多 1000 个。
 public final class HubFakeMyTagsSite: HubMyTagsBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var tags: [HubUserTag]
+    private var uploaders: [String]
     private var nextID = 100
     private let capacity: Int
     private let delay: Duration
 
     /// - Parameters:
     ///   - tags: 站点上原有的标签。
+    ///   - uploaders: 站点设置里原有的「屏蔽的上传者」。
     ///   - capacity: 一组最多放几个，加满了就拒绝。
     ///   - delay: 每个请求先等这么久，界面测试才看得到「改的时候变淡」。
-    public init(tags: [HubUserTag] = [], capacity: Int = 1000, delay: Duration = .zero) {
+    public init(tags: [HubUserTag] = [], uploaders: [String] = [], capacity: Int = 1000, delay: Duration = .zero) {
         self.tags = tags
+        self.uploaders = uploaders
         self.capacity = capacity
         self.delay = delay
     }
@@ -27,6 +31,28 @@ public final class HubFakeMyTagsSite: HubMyTagsBackend, @unchecked Sendable {
     /// 站点上现在的全部标签。
     public var snapshot: [HubUserTag] {
         lock.withLock { tags }
+    }
+
+    /// 站点设置里现在的「屏蔽的上传者」。
+    public var excludedUploaders: [String] {
+        lock.withLock { uploaders }
+    }
+
+    public func fetchExcludedUploaders() async throws -> [String] {
+        try await pause()
+        return excludedUploaders
+    }
+
+    public func changeExcludedUploader(_ name: String, excluded: Bool) async throws -> [String] {
+        try await pause()
+        return try lock.withLock { () throws -> [String] in
+            let current = uploaders.joined(separator: "\n")
+            guard let text = HubExcludedUploaders.text(current, changing: name, excluded: excluded) else {
+                throw HubMyTagsSiteError(message: "屏蔽的上传者已经满 \(HubExcludedUploaders.limit) 个了，先删掉一些再试")
+            }
+            uploaders = HubExcludedUploaders.names(in: text)
+            return uploaders
+        }
     }
 
     public func fetch(tagSet: Int) async throws -> HubMyTagsPage {
@@ -120,36 +146,89 @@ extension HubMyTags {
         let refusal = await fullStore.set("female:hub refused", to: .watched)
         let refused = refusal != nil && fullStore.mark(of: "female:hub refused") == .none
 
+        let uploaderConclusion = await uploaderSelfCheck(defaults: defaults)
         return "改动：读到站点上的=\(yesNo(loaded))，屏蔽改订阅保住了颜色和权重=\(yesNo(switched))，屏蔽了=\(yesNo(hidden))，"
             + "存盘之后重新读得出来=\(yesNo(persisted))，取消后设过颜色的留着=\(yesNo(keptColor))，"
-            + "没设过颜色的删掉了=\(yesNo(removedPlain))，满了会说原因=\(yesNo(refused))；\(hiddenFilterSelfCheck())"
+            + "没设过颜色的删掉了=\(yesNo(removedPlain))，满了会说原因=\(yesNo(refused))；"
+            + "\(uploaderConclusion)；\(hiddenFilterSelfCheck())"
     }
 
-    /// 排行榜、热门的筛选：列表上看得到屏蔽标签的去掉，只在元数据的完整标签里有的也去掉，干净的留着。
+    /// 屏蔽的上传者：站点设置那一栏文字的拆分和改写，以及屏蔽、存盘、取消、满了这几件事。
+    private static func uploaderSelfCheck(defaults: UserDefaults) async -> String {
+        let parsed = HubExcludedUploaders.names(in: "Alice\r\n\n  bob \nALICE\n") == ["Alice", "bob"]
+        let added = HubExcludedUploaders.text("Alice\nbob", changing: " Carol ", excluded: true) == "Alice\nbob\nCarol"
+        let notDoubled = HubExcludedUploaders.text("Alice\nbob", changing: "ALICE", excluded: true) == "Alice\nbob"
+        let removed = HubExcludedUploaders.text("Alice\nbob", changing: "BOB", excluded: false) == "Alice"
+        let fillers = (1...HubExcludedUploaders.limit).map { "filler \($0)" }
+        let fullRefused = HubExcludedUploaders.text(fillers.joined(separator: "\n"), changing: "one more", excluded: true) == nil
+        let textRight = parsed && added && notDoubled && removed && fullRefused
+
+        // 假站点上原有一个；读进来，再屏蔽一个新的，重新建一份看存盘，最后取消（名字的大小写故意不一样）。
+        let site = HubFakeMyTagsSite(uploaders: ["Existing Uploader"])
+        let store = HubMyTags(defaults: defaults, key: "uploaders", publishesHiddenSnapshot: false)
+        store.backend = site
+        await store.refresh(force: true)
+        let loaded = store.isUploaderExcluded("existing uploader")
+
+        let blockFailure = await store.setUploader("Hub Uploader", excluded: true)
+        let blocked = blockFailure == nil && store.isUploaderExcluded("hub uploader")
+            && site.excludedUploaders.contains("Hub Uploader")
+
+        let reloaded = HubMyTags(defaults: defaults, key: "uploaders", publishesHiddenSnapshot: false)
+        let persisted = reloaded.isUploaderExcluded("Hub Uploader") && reloaded.isUploaderExcluded("Existing Uploader")
+
+        let unblockFailure = await store.setUploader("HUB UPLOADER", excluded: false)
+        let unblocked = unblockFailure == nil && !store.isUploaderExcluded("Hub Uploader")
+            && !site.excludedUploaders.contains("Hub Uploader") && store.isUploaderExcluded("Existing Uploader")
+
+        // 站点上已经满了：返回原因，状态不变。
+        let fullSite = HubFakeMyTagsSite(uploaders: fillers)
+        let fullStore = HubMyTags(defaults: defaults, key: "uploadersFull", publishesHiddenSnapshot: false)
+        fullStore.backend = fullSite
+        await fullStore.refresh(force: true)
+        let refusal = await fullStore.setUploader("one more", excluded: true)
+        let refused = refusal != nil && !fullStore.isUploaderExcluded("one more")
+
+        return "上传者：名单的文字对=\(yesNo(textRight))，读到站点上的=\(yesNo(loaded))，屏蔽了=\(yesNo(blocked))，"
+            + "存盘之后重新读得出来=\(yesNo(persisted))，取消了=\(yesNo(unblocked))，满了会说原因=\(yesNo(refused))"
+    }
+
+    /// 排行榜、热门的筛选：列表上看得到屏蔽标签的去掉，只在元数据的完整标签里有的也去掉；
+    /// 屏蔽了的上传者传的也去掉（列表上读得到的、只有元数据里有的都算）；干净的留着。
     private static func hiddenFilterSelfCheck() -> String {
         let hiddenName = "female:hub hidden probe"
         let saved = HubHiddenTags.names()
+        let savedUploaders = HubHiddenTags.uploaderKeys()
         HubHiddenTags.replace(names: [hiddenName])
-        defer { HubHiddenTags.replace(names: saved) }
+        HubHiddenTags.replace(uploaders: ["Hub Blocked Uploader"])
+        defer {
+            HubHiddenTags.replace(names: saved)
+            HubHiddenTags.replace(uploaders: savedUploaders)
+        }
 
         func tag(_ namespace: String, _ text: String) -> GalleryTag {
             GalleryTag(rawNamespace: namespace, contents: [
                 GalleryTag.Content(rawNamespace: namespace, text: text, isVotedUp: false, isVotedDown: false)
             ])
         }
-        func gallery(_ gid: String, _ tags: [GalleryTag]) -> Gallery {
+        func gallery(_ gid: String, _ tags: [GalleryTag], uploader: String = "") -> Gallery {
             Gallery(
                 gid: gid, token: "", title: gid, rating: 0, tags: tags, category: .doujinshi,
-                uploader: "", pageCount: 1, postedDate: Date(timeIntervalSince1970: 0),
+                uploader: uploader, pageCount: 1, postedDate: Date(timeIntervalSince1970: 0),
                 coverURL: nil, galleryURL: nil
             )
         }
         // 甲：列表上就看得到屏蔽的标签（大小写和名单里不一样）；乙：干净的；丙：列表上看不到，元数据里有。
         let visible = gallery("9100101", [tag("female", "Hub Hidden Probe")])
-        let clean = gallery("9100102", [tag("female", "hub other")])
+        let clean = gallery("9100102", [tag("female", "hub other")], uploader: "Hub Fine Uploader")
         let onlyInMetadata = gallery("9100103", [])
         HubGalleryTagIndex.record(gallery("9100103", [tag("female", "hub hidden probe")]))
-        let kept = [visible, clean, onlyInMetadata].hubRemovingMyTagsHidden().map(\.gid)
+        // 丁：列表上读得到屏蔽了的上传者（大小写不一样）；戊：列表上没读到上传者，元数据里有。
+        let byUploader = gallery("9100104", [], uploader: "HUB BLOCKED UPLOADER")
+        let uploaderOnlyInMetadata = gallery("9100105", [])
+        HubGalleryTagIndex.record(gallery("9100105", [], uploader: "hub blocked uploader"))
+        let kept = [visible, clean, onlyInMetadata, byUploader, uploaderOnlyInMetadata]
+            .hubRemovingMyTagsHidden().map(\.gid)
         return "筛选：只剩干净的那个=\(yesNo(kept == ["9100102"]))"
     }
 

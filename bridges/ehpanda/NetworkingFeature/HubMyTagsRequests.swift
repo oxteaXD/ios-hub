@@ -5,6 +5,10 @@
 // - 加：POST 同一个地址，usertag_action=add，订阅带 tagwatch_new=on，屏蔽带 taghide_new=on；
 // - 删：POST 同一个地址，usertag_action=mass，modify_usertags[]=<编号>。
 // 加和删之后站点回的就是改完的这一组（中间可能先跳转一次，URLSession 会自己跟过去）。
+//
+// 屏蔽的上传者不在「我的标签」里，而在站点设置（uconfig.php，EhPanda 的设置档）的「屏蔽的上传者」那一栏（xu）。
+// 站点设置只能整张表一起交，这里直接用 EhPanda 设置页读、交设置的那两个请求（EhSettingRequest、
+// SubmitEhSettingChangesRequest），只改那一栏。
 
 public import AppModels
 import AppTools
@@ -34,6 +38,29 @@ public struct HubMyTagsLiveBackend: HubMyTagsBackend {
 
     public func remove(id: Int, tagSet: Int) async throws -> HubMyTagsPage {
         try await submit(HubMyTagsForm.remove(id: id), tagSet: tagSet)
+    }
+
+    public func fetchExcludedUploaders() async throws -> [String] {
+        let setting = try await EhSettingRequest(host: host(), urlSession: urlSession).response()
+        return HubExcludedUploaders.names(in: setting.excludedUploaders)
+    }
+
+    public func changeExcludedUploader(_ name: String, excluded: Bool) async throws -> [String] {
+        let galleryHost = host()
+        // 先读出站点上现在的整张设置表，只改「屏蔽的上传者」那一栏，其余原样交回去。
+        var setting = try await EhSettingRequest(host: galleryHost, urlSession: urlSession).response()
+        guard let text = HubExcludedUploaders.text(setting.excludedUploaders, changing: name, excluded: excluded) else {
+            throw HubMyTagsSiteError(message: "屏蔽的上传者已经满 \(HubExcludedUploaders.limit) 个了，先在设置里删掉一些再试")
+        }
+        let current = HubExcludedUploaders.names(in: setting.excludedUploaders)
+        let wanted = HubExcludedUploaders.names(in: text)
+        // 站点上本来就是这样（比如在网页上已经改过）：不用再交一遍。
+        guard wanted != current else { return current }
+        setting.excludedUploaders = text
+        let saved = try await SubmitEhSettingChangesRequest(
+            host: galleryHost, ehSetting: setting, urlSession: urlSession
+        ).response()
+        return HubExcludedUploaders.names(in: saved.excludedUploaders)
     }
 
     private func submit(_ form: String, tagSet: Int) async throws -> HubMyTagsPage {

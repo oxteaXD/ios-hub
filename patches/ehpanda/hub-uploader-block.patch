@@ -1,0 +1,15 @@
+diff --git a/AppPackage/Sources/DetailFeature/DetailView+HeaderSection.swift b/AppPackage/Sources/DetailFeature/DetailView+HeaderSection.swift
+index d8f8ebf..570312a 100644
+--- a/AppPackage/Sources/DetailFeature/DetailView+HeaderSection.swift
++++ b/AppPackage/Sources/DetailFeature/DetailView+HeaderSection.swift
+@@ -352,7 +352,9 @@ struct HeaderSection: View {
+                     .fixedSize(horizontal: false, vertical: true)
+             }
+ 
+-            Button(gallery.uploader ?? "", action: navigateUploaderAction)
++            // [Hub] 上传者的名字：点它照旧是搜这个上传者；长按可以屏蔽、取消屏蔽，
++            // 改的是站点设置里的「屏蔽的上传者」（见 HubUploaderButton）。
++            HubUploaderButton(name: gallery.uploader ?? "", action: navigateUploaderAction)
+                 .accessibilityHidden(gallery.uploader?.isEmpty != false)
+                 .lineLimit(uploaderLineLimit)
+                 .font(.callout)
