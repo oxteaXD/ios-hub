@@ -103,6 +103,7 @@ jobs:
           retention-days: 7
 
   # 上面两个作业都通过之后，把安装包发成一个发行版（Release）。每次构建一个，旧的不删。
+  # 同一个发行版里再放一份 AltStore 源（altstore.json），在 AltStore 里加上它就能直接装、直接更新。
   # 单独放一个作业有两个原因：要等界面测试的结果；写权限只给这里，
   # 而这里不编译、不拉取任何依赖，只把上面编出来的安装包当文件传上去。
   release:
@@ -130,7 +131,7 @@ jobs:
           name: Hub-ipa
           path: dist
 
-      - name: 创建发行版并上传安装包
+      - name: 创建发行版并上传安装包和 AltStore 源
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

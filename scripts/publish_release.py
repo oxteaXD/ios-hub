@@ -15,11 +15,15 @@
 3. 用 gh 创建发行版并把安装包传上去。同一个标签的发行版已经有了（重跑同一次构建）就替换里面的安装包；
    标签已经指向别的提交时不动它，直接报错——已经发出去的版本不能被盖掉。
 4. 以前各版的发行说明也改成同样的一行（各自指向自己那个提交处的 NOTICE.md），已经是这样的不动。
+5. 同一个发行版里再放一份 AltStore 源（altstore.json）。在 AltStore 里添加
+   「…/releases/latest/download/altstore.json」这个地址，就能在 AltStore 里直接装、直接更新，不用先下安装包。
+   版本号、构建号、包名、大小、最低系统、隐私权限都从安装包里读：AltStore 安装时会拿源里声明的权限
+   和下载到的安装包核对，对不上就拒绝安装。
 
 用法：
     python3 scripts/publish_release.py <Hub.ipa，或者放着它的目录> [--dry-run]
 
---dry-run 只把标签、标题和发行说明打印出来，什么都不创建，在自己的机器上也能跑。
+--dry-run 只把标签、标题、发行说明和 AltStore 源打印出来，什么都不创建，在自己的机器上也能跑。
 
 只依赖标准库。真正发布时还需要 git 和 gh（GitHub 托管的运行器上都自带），以及环境变量 GH_TOKEN。
 """
@@ -33,6 +37,7 @@ import re
 import subprocess
 import sys
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,6 +48,17 @@ VERSION_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+){0,3}")
 BUILD_PATTERN = re.compile(r"[0-9]+")
 # 本脚本发出来的标签：v版本号-构建号。
 TAG_PATTERN = re.compile(r"v[0-9]+(?:\.[0-9]+){0,3}-([0-9]+)")
+
+# AltStore 源在发行版里的名字。名字固定，所以「最新一版」的源也有一个不变的地址。
+SOURCE_NAME = "altstore.json"
+# 源里的 App 图标：仓库里那张 1024 的 PNG（scripts/make_icon.py 画的），链接钉在这一版的提交上。
+ICON_PATH = "App/Resources/HubAssets.xcassets/HubIcon.appiconset/HubIcon-1024.png"
+# AltStore 签名时自己会加、源里不用声明的 entitlements（AltStore 文档「Make a Source」的 App Permissions 一节）。
+IMPLICIT_ENTITLEMENTS = {"application-identifier", "com.apple.developer.team-identifier"}
+# 可执行文件签名里内嵌 entitlements（XML plist）的那一块：开头是这 4 个字节，后面 4 个字节是含开头 8 字节在内的总长度。
+ENTITLEMENTS_MAGIC = b"\xfa\xde\x71\x71"
+# 安装包里各个 bundle（App 本身和它的扩展）的 Info.plist。
+BUNDLE_INFO_PATTERN = re.compile(r"(Payload/[^/]+\.app(?:/(?:PlugIns|Extensions)/[^/]+\.appex)?)/Info\.plist")
 
 
 class ReleaseError(Exception):
@@ -137,6 +153,52 @@ def checksum(path: Path) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 
+def read_permissions(ipa: Path) -> tuple[dict[str, str], list[str]]:
+    """读出安装包里 App（连同扩展）用到的隐私权限和 entitlements，写进 AltStore 源。
+
+    隐私权限是各个 Info.plist 里以 UsageDescription 结尾的键。entitlements 在可执行文件的签名里：
+    现在的安装包没有签名（由安装的人自己签），读出来是空的；以后改成带签名的，这里也照样读得到。
+    """
+    privacy: dict[str, str] = {}
+    entitlements: set[str] = set()
+    try:
+        with zipfile.ZipFile(ipa) as archive:
+            names = set(archive.namelist())
+            for name in sorted(names):
+                match = BUNDLE_INFO_PATTERN.fullmatch(name)
+                if not match:
+                    continue
+                info = plistlib.loads(archive.read(name))
+                if not isinstance(info, dict):
+                    continue
+                for key, value in info.items():
+                    if isinstance(key, str) and key.endswith("UsageDescription") and isinstance(value, str):
+                        privacy.setdefault(key, value)
+                executable = "{}/{}".format(match.group(1), info.get("CFBundleExecutable", ""))
+                if info.get("CFBundleExecutable") and executable in names:
+                    entitlements |= embedded_entitlements(archive.read(executable))
+    except Exception as error:  # 压缩包或者 plist 坏了
+        raise ReleaseError("读不出安装包里的权限：{}".format(error)) from None
+    return dict(sorted(privacy.items())), sorted(entitlements - IMPLICIT_ENTITLEMENTS)
+
+
+def embedded_entitlements(binary: bytes) -> set[str]:
+    """可执行文件签名里内嵌的 entitlements 的键。没签名时是空的；胖二进制每一片各有一份，合在一起。"""
+    keys: set[str] = set()
+    start = binary.find(ENTITLEMENTS_MAGIC)
+    while start != -1:
+        length = int.from_bytes(binary[start + 4:start + 8], "big")
+        if 8 < length <= len(binary) - start:
+            try:
+                value = plistlib.loads(binary[start + 8:start + length])
+            except Exception:  # 别处碰巧有同样的 4 个字节，不是签名里的那一块
+                value = None
+            if isinstance(value, dict):
+                keys.update(str(key) for key in value)
+        start = binary.find(ENTITLEMENTS_MAGIC, start + 4)
+    return keys
+
+
 # ---------------------------------------------------------------------------
 # 仓库里的信息
 # ---------------------------------------------------------------------------
@@ -209,6 +271,61 @@ def tidy_earlier_notes(repo: str, current: str) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# AltStore 源
+# ---------------------------------------------------------------------------
+
+def build_source(info: dict, repo: str, commit: str, download: str, size: int, digest: str,
+                 privacy: dict[str, str], entitlements: list[str]) -> dict:
+    """AltStore 源，格式照 AltStore 文档「Make a Source」。只列这一版，旧版的源在各自的发行版里。
+
+    包名、版本号、构建号、最低系统、权限都照安装包里写的。文字只有名字和源码在哪一句，不放说明。
+    另外照旧格式（AltStore 1.x、早期的 SideStore）在源和 App 那一层多写几项，新版本的 AltStore 不看它们。
+    """
+    slug = repository_slug(repo)
+    bundle_id = str(info["CFBundleIdentifier"])
+    version = str(info["CFBundleShortVersionString"])
+    build = str(info["CFBundleVersion"])
+    name = str(info.get("CFBundleDisplayName") or info.get("CFBundleName") or "Hub")
+    date = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    entry: dict = {
+        "version": version,
+        "buildVersion": build,
+        "date": date,
+        "downloadURL": download,
+        "size": size,
+        "sha256": digest,
+    }
+    minimum = str(info.get("MinimumOSVersion") or "")
+    if minimum:
+        entry["minOSVersion"] = minimum
+
+    app = {
+        "name": name,
+        "bundleIdentifier": bundle_id,
+        "developerName": slug.split("/")[0],
+        # 整体按 AGPL-3.0 发布，在下载的地方说明源码在哪（和发行说明那一行一样）。
+        "localizedDescription": "源码和许可证见 {}/blob/{}/NOTICE.md".format(repo, commit),
+        "iconURL": "https://raw.githubusercontent.com/{}/{}/{}".format(slug, commit, ICON_PATH),
+        "versions": [entry],
+        "appPermissions": {"entitlements": entitlements, "privacy": privacy},
+        # 旧格式：版本信息直接写在 App 这一层。
+        "version": version,
+        "versionDate": date,
+        "downloadURL": download,
+        "size": size,
+    }
+    return {
+        "name": name,
+        # 旧格式要的两项：源的标识和它自己的地址。
+        "identifier": "{}.source".format(bundle_id),
+        "sourceURL": "{}/releases/latest/download/{}".format(repo, SOURCE_NAME),
+        "apps": [app],
+        "news": [],
+    }
+
+
+# ---------------------------------------------------------------------------
 # 发布
 # ---------------------------------------------------------------------------
 
@@ -220,8 +337,10 @@ def release_exists(tag: str) -> bool:
     return result.returncode == 0
 
 
-def verify(tag: str, asset_name: str, size: int) -> tuple[list[str], list[str]]:
-    """发完之后回头看一眼：发行版是不是已经公开、安装包在不在、大小对不对。
+def verify(tag: str, expected: dict[str, int]) -> tuple[list[str], list[str]]:
+    """发完之后回头看一眼：发行版是不是已经公开、安装包和 AltStore 源在不在、大小对不对。
+
+    expected 是「文件名 → 字节数」。
 
     返回（确实有问题的地方，没能核对的地方）。前者算发布失败，后者只提醒。
     """
@@ -235,13 +354,13 @@ def verify(tag: str, asset_name: str, size: int) -> tuple[list[str], list[str]]:
     problems = []
     if data.get("isDraft"):
         problems.append("发行版 {} 还是草稿，别人看不到".format(tag))
-    assets = [asset for asset in (data.get("assets") or []) if isinstance(asset, dict)]
-    matching = [asset for asset in assets if asset.get("name") == asset_name]
-    if not matching:
-        problems.append("发行版 {} 里没有 {}，里面现有：{}".format(
-            tag, asset_name, "、".join(str(asset.get("name")) for asset in assets) or "（空的）"))
-    elif matching[0].get("size") != size:
-        problems.append("发行版里的 {} 是 {} 字节，本地的是 {} 字节".format(asset_name, matching[0].get("size"), size))
+    assets = {str(asset.get("name")): asset for asset in (data.get("assets") or []) if isinstance(asset, dict)}
+    for asset_name, size in expected.items():
+        asset = assets.get(asset_name)
+        if asset is None:
+            problems.append("发行版 {} 里没有 {}，里面现有：{}".format(tag, asset_name, "、".join(assets) or "（空的）"))
+        elif asset.get("size") != size:
+            problems.append("发行版里的 {} 是 {} 字节，本地的是 {} 字节".format(asset_name, asset.get("size"), size))
     return problems, []
 
 
@@ -253,6 +372,10 @@ def publish(argument: str, dry_run: bool) -> int:
     build = str(info.get("CFBundleVersion", ""))
     if not VERSION_PATTERN.fullmatch(version) or not BUILD_PATTERN.fullmatch(build):
         raise ReleaseError("安装包里的版本号「{}」或构建号「{}」不是预期的格式（只能是数字和点）".format(version, build))
+    if not str(info.get("CFBundleIdentifier") or ""):
+        raise ReleaseError("安装包的 Info.plist 里没有包名（CFBundleIdentifier）")
+    if not (ROOT / ICON_PATH).is_file():
+        raise ReleaseError("找不到 AltStore 源要用的图标 {}".format(ICON_PATH))
 
     # 构建号默认就是这次运行的序号。对不上说明版本没有写进安装包，照这样发下去每次都是同一个标签。
     run_number = os.environ.get("GITHUB_RUN_NUMBER", "")
@@ -277,6 +400,10 @@ def publish(argument: str, dry_run: bool) -> int:
 
     digest, size = checksum(ipa)
     notes = build_notes(repo, commit)
+    privacy, entitlements = read_permissions(ipa)
+    download = "{}/releases/download/{}/{}".format(repo, tag, ipa.name)
+    source = build_source(info, repo, commit, download, size, digest, privacy, entitlements)
+    source_text = json.dumps(source, ensure_ascii=False, indent=2) + "\n"
 
     print("标签：{}".format(tag))
     print("标题：{}".format(title))
@@ -284,6 +411,8 @@ def publish(argument: str, dry_run: bool) -> int:
     print("安装包：{}（{:.1f} MB，SHA-256 {}）".format(ipa, size / 1048576, digest))
     print("===== 发行说明 =====")
     print(notes)
+    print("===== AltStore 源（{}）=====".format(SOURCE_NAME))
+    print(source_text)
 
     if dry_run:
         print("以前各版的发行说明也会改成同样的一行（各自指向自己那个提交处的 NOTICE.md）。")
@@ -293,17 +422,20 @@ def publish(argument: str, dry_run: bool) -> int:
     OUTPUT.mkdir(parents=True, exist_ok=True)
     notes_path = OUTPUT / "notes.md"
     notes_path.write_text(notes, encoding="utf-8")
+    source_path = OUTPUT / SOURCE_NAME
+    source_path.write_bytes(source_text.encode("utf-8"))
+    source_size = source_path.stat().st_size
 
     latest_flag = "--latest" if latest else "--latest=false"
     if release_exists(tag):
-        print("发行版 {} 已经有了（重跑同一次构建），替换里面的安装包".format(tag))
-        gh("release", "upload", tag, str(ipa), "--clobber")
+        print("发行版 {} 已经有了（重跑同一次构建），替换里面的安装包和 AltStore 源".format(tag))
+        gh("release", "upload", tag, str(ipa), str(source_path), "--clobber")
         gh("release", "edit", tag, "--title", title, "--notes-file", str(notes_path), "--draft=false", latest_flag)
     else:
-        print(gh("release", "create", tag, str(ipa), "--target", commit, "--title", title,
+        print(gh("release", "create", tag, str(ipa), str(source_path), "--target", commit, "--title", title,
                  "--notes-file", str(notes_path), latest_flag))
 
-    problems, unchecked = verify(tag, ipa.name, size)
+    problems, unchecked = verify(tag, {ipa.name: size, SOURCE_NAME: source_size})
     if problems:
         raise ReleaseError("发布之后核对出了问题：\n" + "\n".join(problems))
     if unchecked:
@@ -323,11 +455,15 @@ def publish(argument: str, dry_run: bool) -> int:
         "标签 {}（标为最新：{}）".format(tag, "是" if latest else "否"),
         "安装包 {}，{:.1f} MB（{} 字节）".format(ipa.name, size / 1048576, size),
         "SHA-256：{}".format(digest),
+        "AltStore 源 {}，{} 字节：版本 {} ({})，最低系统 {}；隐私权限：{}；entitlements：{}".format(
+            SOURCE_NAME, source_size, version, build, info.get("MinimumOSVersion") or "没写",
+            "、".join(privacy) or "无", "、".join(entitlements) or "无"),
         "发行版页面：{}".format(page),
-        "这一版的下载地址：{}/releases/download/{}/{}".format(repo, tag, ipa.name),
+        "这一版的下载地址：{}".format(download),
     ]
     if latest:
         summary.append("最新一版的固定下载地址：{}/releases/latest/download/{}".format(repo, ipa.name))
+        summary.append("AltStore 源的固定地址：{}/releases/latest/download/{}".format(repo, SOURCE_NAME))
     annotate("notice", "已发布", summary)
 
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY", "")
