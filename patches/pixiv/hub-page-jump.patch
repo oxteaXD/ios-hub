@@ -1,0 +1,46 @@
+diff --git a/Pixiv-SwiftUI/Features/General/IllustDetail/IllustDetailImageSection.swift b/Pixiv-SwiftUI/Features/General/IllustDetail/IllustDetailImageSection.swift
+index d29339b..7006d74 100644
+--- a/Pixiv-SwiftUI/Features/General/IllustDetail/IllustDetailImageSection.swift
++++ b/Pixiv-SwiftUI/Features/General/IllustDetail/IllustDetailImageSection.swift
+@@ -80,6 +80,15 @@ struct IllustDetailImageSection: View {
+                 }
+             }
+         }
++        #if os(iOS)
++        // [Hub] 多图翻页右下角的页码：轻点弹出页码列表，长按后上下拖动选页（见 PixivPageJumpIndicator）。
++        // 放在「翻译图片」长按菜单的外面，长按页码才不会弹出那个菜单。
++        .overlay(alignment: .bottomTrailing) {
++            if isMultiPage && !isStripMode {
++                PixivPageJumpIndicator(currentPage: $currentPage, pageCount: imageURLs.count)
++            }
++        }
++        #endif
+         .sheet(isPresented: $showTranslation) {
+             ImageTranslationPanelView(store: translationStore) {
+                 showTranslation = false
+@@ -221,9 +230,12 @@ struct IllustDetailImageSection: View {
+         .onChange(of: currentPage) { _, newPage in
+             updateAspectRatio(for: newPage)
+         }
++        #if os(macOS)
++        // [Hub] iOS 上的页码挪到了 body 里「翻译图片」长按菜单的外面，换成可以跳页的页码列表。
+         .overlay(alignment: .bottomTrailing) {
+             pageIndicator
+         }
++        #endif
+     }
+ 
+     private var multiPageStripSection: some View {
+diff --git a/Pixiv-SwiftUI/Features/General/IllustDetailView.swift b/Pixiv-SwiftUI/Features/General/IllustDetailView.swift
+index f627a08..3b0243b 100644
+--- a/Pixiv-SwiftUI/Features/General/IllustDetailView.swift
++++ b/Pixiv-SwiftUI/Features/General/IllustDetailView.swift
+@@ -180,6 +180,8 @@ struct IllustDetailView: View {
+                                 ugoiraStore: vm.ugoiraStore,
+                                 allowsFullscreenPresentation: allowsFullscreenPresentation
+                             )
++                            // [Hub] 图片很矮时页码列表往下开，会盖到下面的信息区上，所以图片区要画在上层。
++                            .zIndex(1)
+ 
+                             VStack(alignment: .leading, spacing: 0) {
+                                 IllustDetailInfoSection(

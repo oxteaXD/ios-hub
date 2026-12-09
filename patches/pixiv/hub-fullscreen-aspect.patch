@@ -1,0 +1,128 @@
+diff --git a/Pixiv-SwiftUI/Shared/Components/Media/ImageViewer/FullscreenImageView.swift b/Pixiv-SwiftUI/Shared/Components/Media/ImageViewer/FullscreenImageView.swift
+index 877ca15..f03dfea 100644
+--- a/Pixiv-SwiftUI/Shared/Components/Media/ImageViewer/FullscreenImageView.swift
++++ b/Pixiv-SwiftUI/Shared/Components/Media/ImageViewer/FullscreenImageView.swift
+@@ -44,6 +44,9 @@ struct FullscreenImageView: View {
+     @State private var singleTapTask: Task<Void, Never>?
+     @State private var lastTapTime: TimeInterval = 0
+     @State private var initialDragTranslation: CGSize?
++    // [Hub] 每一页图片加载出来之后量到的宽高比。传进来的 aspectRatios 在多页作品里每页都是第一页的比例，
++    // 拿去套别的页会把图拉变形，所以优先用量到的（见 displayAspectRatio(for:)）。
++    @State private var measuredAspectRatios: [Int: CGFloat] = [:]
+ 
+     private let pages: [FullscreenImagePage]
+ 
+@@ -80,13 +83,44 @@ struct FullscreenImageView: View {
+     }
+ 
+     private var currentAspectRatio: CGFloat {
+-        if aspectRatios.indices.contains(initialPage) {
+-            let ratio = aspectRatios[initialPage]
++        // [Hub] 按当前这一页自己的宽高比算。
++        displayAspectRatio(for: initialPage)
++    }
++
++    /// [Hub] 某一页实际的宽高比：先用这一页加载出来之后量到的，其次用内存缓存里已有的图片
++    /// （详情页上显示过的那张），都没有时才用传进来的比例。
++    private func displayAspectRatio(for index: Int) -> CGFloat {
++        if let measured = measuredAspectRatios[index] {
++            return measured
++        }
++        if pages.indices.contains(index),
++           let image = getCachedImage(for: pages[index]),
++           let ratio = Self.aspectRatio(of: image.size) {
++            return ratio
++        }
++        if aspectRatios.indices.contains(index) {
++            let ratio = aspectRatios[index]
+             return ratio > 0 && ratio.isFinite ? ratio : 1.0
+         }
+         return 1.0
+     }
+ 
++    /// [Hub] 图片尺寸换算成宽高比，尺寸不对时是 nil。
++    private static func aspectRatio(of size: CGSize) -> CGFloat? {
++        guard size.width > 0, size.height > 0 else { return nil }
++        let ratio = size.width / size.height
++        return ratio.isFinite ? ratio : nil
++    }
++
++    /// [Hub] 记下某一页图片加载出来之后的宽高比。
++    private func recordAspectRatio(of size: CGSize, for index: Int) {
++        guard let ratio = Self.aspectRatio(of: size) else { return }
++        if let known = measuredAspectRatios[index], abs(known - ratio) < 0.0001 {
++            return
++        }
++        measuredAspectRatios[index] = ratio
++    }
++
+     var body: some View {
+         GeometryReader { geometry in
+             let screenSize = geometry.size
+@@ -214,7 +248,8 @@ struct FullscreenImageView: View {
+     @ViewBuilder
+     private func pageContainer(_ page: FullscreenImagePage, screenSize: CGSize, targetRect: CGRect) -> some View {
+         let isCurrentPage = page.index == initialPage
+-        let pageTargetRect = aspectFitRect(for: page.aspectRatio, in: screenSize)
++        // [Hub] 外框按这一页自己的宽高比算，不再用传进来的（多页作品里那是第一页的比例）。
++        let pageTargetRect = aspectFitRect(for: displayAspectRatio(for: page.index), in: screenSize)
+ 
+         ZStack {
+             // 背景点击响应区：点在黑边区域直接 0ms 延迟退出全屏
+@@ -234,6 +269,10 @@ struct FullscreenImageView: View {
+ 
+             singlePageView(page, isCurrentPage: isCurrentPage)
+                 .frame(width: pageTargetRect.width, height: pageTargetRect.height)
++                // [Hub] 每一页是一个无障碍元素，界面测试靠它读出这一页的外框。
++                .accessibilityElement(children: .ignore)
++                .accessibilityLabel(Text(verbatim: "第 \(page.index + 1) 页"))
++                .accessibilityIdentifier("pixiv.fullscreen.page.\(page.index + 1)")
+                 .contentShape(Rectangle())
+                 .scaleEffect(isCurrentPage ? zoomScale : 1.0)
+                 .offset(isCurrentPage ? zoomOffset : .zero)
+@@ -284,26 +323,42 @@ struct FullscreenImageView: View {
+                 targetDistance <= 1 &&
+                 targetURLString != detailURLString
+ 
++            let pageIndex = page.index
++
++            // [Hub] 图片都按自己的宽高比显示，不再套传进来的比例（多页作品里那是第一页的比例，会把别的页拉变形）；
++            // 加载出来之后记下比例，外框和进出场动画按它来算。
+             ZStack {
+                 // 1. 底层：详情页已缓存的当前画质（优先同步显示已解码的内存/磁盘UIImage，零黑屏延迟）
+                 if let cachedImage {
+                     Image(uiImage: cachedImage)
+                         .resizable()
+-                        .aspectRatio(page.aspectRatio, contentMode: .fit)
++                        .aspectRatio(contentMode: .fit)
+                 } else if let detailURL = URL(string: detailURLString), !detailURLString.isEmpty {
+                     makeKFImage(url: detailURL, priority: imagePriority)
++                        .onSuccess { result in
++                            let size = result.image.size
++                            Task { @MainActor in
++                                recordAspectRatio(of: size, for: pageIndex)
++                            }
++                        }
+                         .fade(duration: 0.15)
+                         .resizable()
+-                        .aspectRatio(page.aspectRatio, contentMode: .fit)
++                        .aspectRatio(contentMode: .fit)
+                 }
+ 
+                 // 2. 顶层：目标高画质图（原图）。在进场动画完成后异步加载并淡入覆盖，完成替换
+                 if shouldLoadTarget,
+                    let targetURL = URL(string: targetURLString), !targetURLString.isEmpty {
+                     makeKFImage(url: targetURL, priority: imagePriority)
++                        .onSuccess { result in
++                            let size = result.image.size
++                            Task { @MainActor in
++                                recordAspectRatio(of: size, for: pageIndex)
++                            }
++                        }
+                         .fade(duration: 0.25)
+                         .resizable()
+-                        .aspectRatio(page.aspectRatio, contentMode: .fit)
++                        .aspectRatio(contentMode: .fit)
+                 }
+             }
+         }

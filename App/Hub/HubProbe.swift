@@ -15,6 +15,15 @@ enum HubProbe {
             return AnyView(PagerEdgeGuardProbe(hasGuard: true))
         case "pagerWithoutGuard":
             return AnyView(PagerEdgeGuardProbe(hasGuard: false))
+        case "pixivPageJump":
+            // Pixiv 详情页多图翻页右下角的页码列表；图片区够高，列表往上开。页面本身在 HubPixivProbes。
+            return HubPixivProbes.pageJump(imageHeight: 360)
+        case "pixivPageJumpShort":
+            // 同上，图片区很矮（像很宽的长条图），列表往下开。
+            return HubPixivProbes.pageJump(imageHeight: 120)
+        case "pixivFullscreenAspect":
+            // Pixiv 全屏看图：三页宽高比各不相同，传进去的比例却都一样，看会不会被拉变形。
+            return HubPixivProbes.fullscreenAspect()
         case "ehFavoriteMark":
             // EhPanda 列表里已收藏画廊的黄色书签。页面本身在 EhPanda 那一侧（bridges/ehpanda）。
             return HubEhPandaProbes.favoriteMark()

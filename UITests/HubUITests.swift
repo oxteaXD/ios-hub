@@ -733,6 +733,194 @@ final class HubUITests: XCTestCase {
         }
     }
 
+    /// Pixiv 详情页多图翻页右下角的页码列表（假数据，40 页色块，图片区够高）：轻点弹出列表、点选跳页、
+    /// 点列表外面收起；按住页码后上下拖动选页，拖出列表边缘停住会接着翻；按住了没拖就松手，列表留着。
+    @MainActor
+    func testPixivPageJumpListByTapAndPressDrag() throws {
+        let app = makeApp(["-hub.autoEnterLastModule", "NO", "-hub.probe", "pixivPageJump"])
+        app.launch()
+
+        let page = element("probe.page", in: app)
+        XCTAssertTrue(page.waitForExistence(timeout: 60), "没有打开页码列表的测试页面")
+        // 页面刚出来时界面还没稳下来，模拟器卡的时候这时去读内容会超时，所以先等一等。
+        settle(3)
+        XCTAssertEqual(page.label, "1")
+
+        let indicator = element("pixiv.pageJump.indicator", in: app)
+        let list = element("pixiv.pageJump.list", in: app)
+        let imageTaps = element("probe.imageTaps", in: app)
+        let contextMenuItem = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "测试菜单"))
+            .firstMatch
+        func row(_ number: Int) -> XCUIElement {
+            element("pixiv.pageJump.page.\(number)", in: app)
+        }
+        XCTAssertTrue(indicator.exists, "图片右下角没有页码")
+        XCTAssertEqual(indicator.value as? String, "1 / 40")
+        let indicatorFrame = indicator.frame
+
+        // 轻点页码：在页码上方弹出页码列表，停在当前页（第 1 页高亮）。
+        indicator.tap()
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "轻点页码之后没有弹出页码列表")
+        XCTAssertTrue(waitUntil(timeout: 5) { row(1).isSelected }, "页码列表里当前页（第 1 页）没有高亮")
+        // 页码的元素连着外圈 8 点的留白，列表贴着里面的页码摆，所以拿页码的中线比。
+        XCTAssertLessThan(list.frame.maxY, indicator.frame.midY, "图片区够高时，页码列表应该在页码上方")
+        print("HUBUI|页码列表|轻点页码：列表 \(describe(list.frame))；页码 \(describe(indicator.frame))")
+
+        // 点第 4 页：跳过去，列表收起。
+        row(4).tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { page.label == "4" }, "在列表里点第 4 页，没有跳到第 4 页")
+        XCTAssertTrue(waitUntil(timeout: 5) { !list.exists }, "选了页之后列表没有收起")
+        XCTAssertEqual(indicator.value as? String, "4 / 40")
+
+        // 再打开：停在第 4 页。点列表外面（图片上）收起，既不翻页，也不当成点了图片。
+        indicator.tap()
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "第二次轻点页码没有弹出列表")
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { row(4).isSelected && row(4).isHittable },
+            "重新打开的列表没有停在当前页（第 4 页）"
+        )
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: 80, dy: indicatorFrame.midY - 120))
+            .tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { !list.exists }, "点列表外面没有收起列表")
+        XCTAssertEqual(page.label, "4", "点列表外面不应该翻页")
+        XCTAssertEqual(imageTaps.label, "0", "列表开着时点图片，不应该当成点了图片（详情页里那会打开大图）")
+
+        // 按住页码不松手往下拖 3 行：高亮一路走到第 7 页，松手跳过去；页面本身不能跟着滚动。
+        pressIndicatorAndDrag(indicator, rows: 3)
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { page.label == "7" },
+            "按住页码往下拖 3 行，没有跳到第 7 页（现在是第 \(page.label) 页）"
+        )
+        XCTAssertTrue(waitUntil(timeout: 5) { !list.exists }, "拖动选页松手之后列表没有收起")
+        XCTAssertEqual(indicator.frame.minY, indicatorFrame.minY, accuracy: 2, "按住页码拖动时，页面跟着滚动了")
+        XCTAssertFalse(contextMenuItem.exists, "长按页码不应该弹出图片的长按菜单")
+        print("HUBUI|页码列表|按住页码往下拖 3 行：从第 4 页跳到了第 \(page.label) 页")
+
+        // 往上拖 2 行：第 5 页。
+        pressIndicatorAndDrag(indicator, rows: -2)
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { page.label == "5" },
+            "按住页码往上拖 2 行，没有跳到第 5 页（现在是第 \(page.label) 页）"
+        )
+
+        // 拖出列表下边缘停住：接着往后翻，一直翻到最后一页。
+        pressIndicatorAndDrag(indicator, rows: 6, hold: 3)
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { page.label == "40" },
+            "拖出列表下边缘停住，没有一直翻到最后一页（现在是第 \(page.label) 页）"
+        )
+
+        // 在最后一页轻点页码：列表要滚到最后一页那里，并且高亮它；再轻点页码收起。
+        indicator.tap()
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "在最后一页轻点页码，没有弹出列表")
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { row(40).isSelected && row(40).isHittable },
+            "在最后一页打开的列表没有停在第 40 页"
+        )
+        indicator.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { !list.exists }, "列表开着时轻点页码，没有收起列表")
+
+        // 拖出列表上边缘停住：接着往前翻，一直翻到第 1 页。
+        pressIndicatorAndDrag(indicator, rows: -8.5, hold: 3)
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { page.label == "1" },
+            "拖出列表上边缘停住，没有一直翻到第 1 页（现在是第 \(page.label) 页）"
+        )
+        XCTAssertEqual(indicator.frame.minY, indicatorFrame.minY, accuracy: 2, "按住页码拖动时，页面跟着滚动了")
+        print("HUBUI|页码列表|拖出列表边缘停住：往后翻到了最后一页，往前翻回了第 \(page.label) 页")
+
+        // 按住了没拖就松手：列表留着，也没有弹出图片的长按菜单；再轻点页码收起。
+        indicator.press(forDuration: 1.2)
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "按住页码没拖就松手，列表应该留着")
+        XCTAssertFalse(contextMenuItem.exists, "长按页码不应该弹出图片的长按菜单")
+        XCTAssertEqual(page.label, "1", "按住了没拖不应该翻页")
+        indicator.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { !list.exists }, "列表开着时轻点页码，没有收起列表")
+    }
+
+    /// 图片区很矮（像很宽的长条图）时，页码列表改到页码下方、盖在下面的内容上，照样能点、能拖。
+    @MainActor
+    func testPixivPageJumpListOpensDownwardOnShortImage() throws {
+        let app = makeApp(["-hub.autoEnterLastModule", "NO", "-hub.probe", "pixivPageJumpShort"])
+        app.launch()
+
+        let page = element("probe.page", in: app)
+        XCTAssertTrue(page.waitForExistence(timeout: 60), "没有打开页码列表的测试页面（矮图片）")
+        settle(3)
+        let indicator = element("pixiv.pageJump.indicator", in: app)
+        let list = element("pixiv.pageJump.list", in: app)
+        XCTAssertTrue(indicator.exists, "图片右下角没有页码")
+
+        indicator.tap()
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "轻点页码之后没有弹出页码列表")
+        XCTAssertGreaterThan(list.frame.minY, indicator.frame.midY, "图片区很矮时，页码列表应该在页码下方")
+        print("HUBUI|页码列表（矮图片）|轻点页码：列表 \(describe(list.frame))；页码 \(describe(indicator.frame))")
+
+        // 列表伸到了图片区外面、盖在下面的内容上：点那一段里的第 6 页照样能跳过去。
+        let sixth = element("pixiv.pageJump.page.6", in: app)
+        XCTAssertTrue(sixth.isHittable, "图片区外面那一段列表点不到")
+        sixth.tap()
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { page.label == "6" },
+            "点图片区外面那一段列表里的第 6 页，没有跳过去（现在是第 \(page.label) 页）"
+        )
+        XCTAssertTrue(waitUntil(timeout: 5) { !list.exists }, "选了页之后列表没有收起")
+
+        // 往下开时拖动的方向不变：往上拖 3 行是往前翻 3 页。
+        pressIndicatorAndDrag(indicator, rows: -3)
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { page.label == "3" },
+            "按住页码往上拖 3 行，没有跳到第 3 页（现在是第 \(page.label) 页）"
+        )
+        print("HUBUI|页码列表（矮图片）|点列表里的第 6 页、再按住往上拖 3 行：现在是第 \(page.label) 页")
+    }
+
+    /// Pixiv 全屏看图（假数据）：多页作品传进来的每一页都是第一页的宽高比，
+    /// 每一页还是要按自己的比例显示，不能被拉变形。
+    @MainActor
+    func testPixivFullscreenKeepsEachPageAspectRatio() throws {
+        let app = makeApp(["-hub.autoEnterLastModule", "NO", "-hub.probe", "pixivFullscreenAspect"])
+        app.launch()
+
+        let page = element("probe.page", in: app)
+        XCTAssertTrue(page.waitForExistence(timeout: 60), "没有打开全屏看图的测试页面")
+        settle(2)
+        XCTAssertEqual(page.label, "2")
+
+        func ratio(_ number: Int) -> CGFloat? {
+            let item = element("pixiv.fullscreen.page.\(number)", in: app)
+            guard item.exists, item.frame.height > 0 else { return nil }
+            return item.frame.width / item.frame.height
+        }
+        func check(_ number: Int, expected: CGFloat, _ name: String) {
+            let matched = waitUntil(timeout: 10) {
+                guard let value = ratio(number) else { return false }
+                return abs(value - expected) < 0.05
+            }
+            let measured = ratio(number).map { String(format: "%.2f", $0) } ?? "读不到"
+            XCTAssertTrue(
+                matched,
+                "全屏看图第 \(number) 页（\(name)）的宽高比是 \(measured)，应该是 \(String(format: "%.2f", expected))"
+            )
+            let frame = element("pixiv.fullscreen.page.\(number)", in: app).frame
+            print("HUBUI|全屏看图|第 \(number) 页（\(name)）：\(describe(frame))")
+        }
+
+        check(2, expected: 3, "很宽的长条图")
+
+        app.swipeLeft()
+        XCTAssertTrue(waitUntil(timeout: 10) { page.label == "3" }, "在全屏看图里向左滑，没有翻到第 3 页")
+        check(3, expected: 1.0 / 3, "很高的长条图")
+
+        app.swipeRight()
+        XCTAssertTrue(waitUntil(timeout: 10) { page.label == "2" }, "在全屏看图里向右滑，没有翻回第 2 页")
+        app.swipeRight()
+        XCTAssertTrue(waitUntil(timeout: 10) { page.label == "1" }, "在全屏看图里再向右滑，没有翻回第 1 页")
+        check(1, expected: 0.75, "和传进去的比例一样的竖图")
+    }
+
     // MARK: 辅助方法
 
     /// 启动页是照着系统「图书」做的书架：两个分区标题都在，三本书互不重叠、都在屏幕以内，
@@ -854,6 +1042,15 @@ final class HubUITests: XCTestCase {
     private func dragRightAcrossPager(in app: XCUIApplication, pointsFromLeft: CGFloat) {
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.3))
         pagerPoint(in: app, pointsFromLeft: pointsFromLeft).press(forDuration: 0.05, thenDragTo: end)
+    }
+
+    /// 按住页码，等页码列表出来，再不松手往下（正数）或往上（负数）拖若干行，停 `hold` 秒再松手。
+    /// 一行的高度和页码列表（PixivPageJumpModel.rowHeight）一致，是 36 点。
+    @MainActor
+    private func pressIndicatorAndDrag(_ indicator: XCUIElement, rows: CGFloat, hold: TimeInterval = 0.3) {
+        let start = indicator.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = start.withOffset(CGVector(dx: 0, dy: rows * 36))
+        start.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: hold)
     }
 
     /// 系统问「要不要存储密码」的提示框：最多等 `seconds` 秒，出现了就点「以后」。返回有没有点到。
