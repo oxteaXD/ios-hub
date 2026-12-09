@@ -58,10 +58,11 @@ struct PixivPageJumpIndicator: View {
     private func indicator(sectionHeight: CGFloat) -> some View {
         let shownPage = model.isDragging ? model.highlighted : currentPage
         let label = "\(shownPage + 1) / \(pageCount)"
-        // 列表摆在页码旁边：往上开时列表底边离页码顶边 listGap，往下开时列表顶边离页码底边 listGap。
-        // 对齐的参照是连同外圈留白的一整块，所以要扣掉留白。
-        let verticalShift = Self.listGap - Self.blockPadding
-        let trailingShift = Self.blockPadding
+        // 列表先和页码这一整块（连同外圈留白）的上沿（往上开）或下沿（往下开）对齐，再整个挪出去，
+        // 挪到列表底边离页码顶边 listGap（往上开）、或列表顶边离页码底边 listGap（往下开）的地方。
+        // 用平移而不用对齐参考线（alignmentGuide）：在这里参考线实际不起作用，界面测试量出来过。
+        let listHeight = CGFloat(model.visibleRows) * PixivPageJumpModel.rowHeight
+        let listShift = listHeight - Self.blockPadding + Self.listGap
 
         return Text(verbatim: label)
             .font(.caption)
@@ -121,9 +122,7 @@ struct PixivPageJumpIndicator: View {
             .overlay(alignment: model.opensUpward ? .topTrailing : .bottomTrailing) {
                 if model.isOpen {
                     pageList
-                        .alignmentGuide(.top) { dimensions in dimensions[.bottom] + verticalShift }
-                        .alignmentGuide(.bottom) { dimensions in dimensions[.top] - verticalShift }
-                        .alignmentGuide(.trailing) { dimensions in dimensions[.trailing] + trailingShift }
+                        .offset(x: -Self.blockPadding, y: model.opensUpward ? -listShift : listShift)
                 }
             }
     }
