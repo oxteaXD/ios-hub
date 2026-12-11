@@ -1,0 +1,380 @@
+import Kingfisher
+import Observation
+import SwiftUI
+
+// nhentai 各个页面共用的小部件。
+
+// MARK: - 图片
+
+enum NHImages {
+    /// 单独的下载器和缓存：EhPanda 和 Pixiv 都改过 Kingfisher 默认下载器的配置，这里不沾它们的。
+    /// 缓存也分开，设置里「清除图片缓存」只清这里的。
+    static let downloader: ImageDownloader = {
+        let downloader = ImageDownloader(name: "hub.nhentai")
+        downloader.downloadTimeout = 30
+        return downloader
+    }()
+
+    static let cache: ImageCache = {
+        let cache = ImageCache(name: "hub.nhentai")
+        // 硬盘上最多留 500 MB，放一个星期。
+        cache.diskStorage.config.sizeLimit = 500 * 1024 * 1024
+        cache.diskStorage.config.expiration = .days(7)
+        return cache
+    }()
+
+    /// 请求图片时带上和接口一样的 User-Agent。
+    static let modifier: @Sendable (inout URLRequest) -> Void = { request in
+        request.setValue(NHAPI.userAgent, forHTTPHeaderField: "User-Agent")
+    }
+}
+
+/// 一张网络图片：没出来之前是一块浅灰。
+struct NHRemoteImage: View {
+    let url: URL?
+    var contentMode: SwiftUI.ContentMode = .fill
+
+    var body: some View {
+        KFImage(url)
+            .placeholder {
+                Color(uiColor: .secondarySystemFill)
+            }
+            .downloader(NHImages.downloader)
+            .targetCache(NHImages.cache)
+            .requestModifier(NHImages.modifier)
+            .fade(duration: 0.2)
+            .resizable()
+            .aspectRatio(contentMode: contentMode)
+    }
+}
+
+/// 一张封面：固定宽度，高度按缩略图自己的比例（限制在常见的范围里），统一的小圆角和淡阴影。
+struct NHCover: View {
+    let gallery: NHGallerySummary
+    let width: CGFloat
+
+    private var servers: NHServers {
+        NHServers.shared
+    }
+
+    var body: some View {
+        let aspect = min(max(gallery.thumbnailAspect, 0.6), 0.85)
+        NHRemoteImage(url: servers.thumb(gallery.thumbnail, galleryID: gallery.id))
+            .frame(width: width, height: (width / aspect).rounded())
+            .hubCover()
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - 分类的颜色
+
+/// 分类的小色块，颜色照 EhPanda 里同名分类的颜色。
+struct NHCategoryBadge: View {
+    let tag: NHTag
+
+    var body: some View {
+        Text(NHTagNames.category(tag.name))
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Self.color(for: tag.name), in: .rect(cornerRadius: 3))
+    }
+
+    static func color(for name: String) -> Color {
+        switch name.lowercased() {
+        case "doujinshi": Color(red: 0.95, green: 0.26, blue: 0.21)
+        case "manga": Color(red: 1.0, green: 0.60, blue: 0.0)
+        case "artistcg", "artist cg": Color(red: 0.93, green: 0.76, blue: 0.0)
+        case "gamecg", "game cg": Color(red: 0.30, green: 0.69, blue: 0.31)
+        case "western": Color(red: 0.55, green: 0.76, blue: 0.29)
+        case "non-h": Color(red: 0.13, green: 0.59, blue: 0.95)
+        case "imageset", "image set": Color(red: 0.25, green: 0.32, blue: 0.71)
+        case "cosplay": Color(red: 0.61, green: 0.15, blue: 0.69)
+        case "asianporn", "asian porn": Color(red: 0.91, green: 0.12, blue: 0.39)
+        default: Color(red: 0.62, green: 0.62, blue: 0.62)
+        }
+    }
+}
+
+// MARK: - 列表里的一本
+
+/// 列表里的一行，排版照 EhPanda 的列表：左边封面，右边标题、分类和语言、页数和收藏数。
+struct NHGalleryRow: View {
+    let gallery: NHGallerySummary
+    /// 排名，从 1 开始；不是排行就是 nil。
+    var rank: Int?
+
+    private let session = NHSession.shared
+    private let catalog = NHTagCatalog.shared
+    private let history = NHHistory.shared
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            if let rank {
+                Text(String(rank))
+                    .font(.title3.bold().monospacedDigit())
+                    .foregroundStyle(rank <= 3 ? Color.accentColor : Color.secondary)
+                    .frame(minWidth: 24, alignment: .center)
+                    .padding(.top, 2)
+            }
+
+            NHCover(gallery: gallery, width: 80)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(session.title(english: gallery.englishTitle, japanese: gallery.japaneseTitle))
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+
+                HStack(spacing: 6) {
+                    if let category = catalog.category(of: gallery.tagIds) {
+                        NHCategoryBadge(tag: category)
+                    }
+                    if let language = catalog.language(of: gallery.tagIds) {
+                        Text(NHTagNames.language(language.name))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 0)
+
+                HStack(spacing: 12) {
+                    if let pages = gallery.numPages {
+                        NHStat(systemImage: "photo.on.rectangle", text: "\(pages) 页")
+                    }
+                    if let favorites = gallery.numFavorites, favorites > 0 {
+                        NHStat(systemImage: "heart", text: NHFormat.count(favorites))
+                    }
+                    Spacer(minLength: 0)
+                    if let index = history.entry(for: gallery.id)?.pageIndex {
+                        Text("看到第 \(index + 1) 页")
+                            .foregroundStyle(.tint)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// 一个小图标加一个数字。
+struct NHStat: View {
+    let systemImage: String
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: systemImage)
+                .imageScale(.small)
+            Text(text)
+        }
+    }
+}
+
+/// 封面加两行标题，横着排的那种（热门、相关作品）。
+struct NHGalleryTile: View {
+    let gallery: NHGallerySummary
+    var width: CGFloat = 104
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            NHCover(gallery: gallery, width: width)
+            Text(NHSession.shared.title(english: gallery.englishTitle, japanese: gallery.japaneseTitle))
+                .font(.caption)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .frame(width: width, alignment: .leading)
+        }
+    }
+}
+
+nonisolated enum NHFormat {
+    /// 一万以上写成「1.2 万」。
+    static func count(_ value: Int) -> String {
+        guard value >= 10_000 else { return String(value) }
+        let wan = Double(value) / 10_000
+        return String(format: wan >= 100 ? "%.0f 万" : "%.1f 万", wan)
+    }
+
+    static func day(_ date: Date) -> String {
+        date.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits))
+    }
+}
+
+// MARK: - 加载中、出错
+
+/// 没加载出来：说明原因，给一个重试按钮。
+struct NHFailureView: View {
+    let message: String
+    let retry: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("没有加载出来", systemImage: "wifi.exclamationmark")
+        } description: {
+            Text(message)
+        } actions: {
+            Button("重试", action: retry)
+                .buttonStyle(.bordered)
+        }
+        .accessibilityIdentifier("nh.failure")
+    }
+}
+
+/// 一页一页往下取的列表：现在有哪些、取到第几页、在不在取、出没出错。作品列表和评论都用它。
+@Observable
+final class NHPager<Item: Codable & Sendable & Identifiable> where Item.ID == Int {
+    private(set) var items: [Item] = []
+    /// 已经取到第几页；还没取过是 0。
+    private(set) var page = 0
+    private(set) var pages = 1
+    private(set) var total: Int?
+    private(set) var isLoading = false
+    private(set) var errorMessage: String?
+
+    @ObservationIgnored private var fetch: @MainActor (Int) async throws -> NHPage<Item>
+    /// 每换一次内容（重新加载、换排序）加一，迟到的旧结果靠它认出来丢掉。
+    @ObservationIgnored private var generation = 0
+
+    init(fetch: @escaping @MainActor (Int) async throws -> NHPage<Item>) {
+        self.fetch = fetch
+    }
+
+    var hasLoaded: Bool {
+        page > 0
+    }
+
+    var hasMore: Bool {
+        page < pages
+    }
+
+    /// 从第一页重新取。`fetch` 传了就换成新的取法（比如换了排序）。
+    func reload(fetch newFetch: (@MainActor (Int) async throws -> NHPage<Item>)? = nil) async {
+        if let newFetch {
+            fetch = newFetch
+        }
+        generation += 1
+        items = []
+        page = 0
+        pages = 1
+        total = nil
+        errorMessage = nil
+        isLoading = false
+        await loadMore()
+    }
+
+    /// 取下一页。正在取、或者已经没有下一页时什么都不做。
+    func loadMore() async {
+        guard !isLoading, page == 0 || hasMore else { return }
+        let current = generation
+        isLoading = true
+        errorMessage = nil
+        do {
+            let result = try await fetch(page + 1)
+            guard current == generation else { return }
+            let known = Set(items.map(\.id))
+            items += result.result.filter { !known.contains($0.id) }
+            page += 1
+            // 一页也没取到新的，就当到底了，免得一直空转。
+            pages = result.result.isEmpty ? page : max(result.numPages, page)
+            total = result.total
+        } catch is CancellationError {
+            // 页面离开了，不算出错。
+        } catch {
+            guard current == generation else { return }
+            errorMessage = error.localizedDescription
+        }
+        if current == generation {
+            isLoading = false
+        }
+    }
+}
+
+/// 分页列表最下面的那一行：正在取下一页、取失败了可以重试、或者已经到底。它一露出来就去取下一页。
+struct NHPagerFooter<Item: Codable & Sendable & Identifiable>: View where Item.ID == Int {
+    let pager: NHPager<Item>
+
+    var body: some View {
+        Group {
+            if let message = pager.errorMessage {
+                // 第一页就没取到的话，由页面自己整页提示，这里不重复。
+                if pager.hasLoaded {
+                    VStack(spacing: 8) {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Button("重试") {
+                            Task { await pager.loadMore() }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+            } else if pager.hasMore || pager.isLoading {
+                ProgressView()
+                    // 每取完一页就再看一次：一页的内容不满一屏时，这一行一直露着，不会「再次出现」。
+                    .task(id: pager.page) {
+                        await pager.loadMore()
+                    }
+            } else if pager.hasLoaded, !pager.items.isEmpty {
+                Text(pager.total.map { "到底了，共 \($0) 项" } ?? "到底了")
+                    .font(.footnote)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+    }
+}
+
+/// 一列作品：一行一本，滑到底自动取下一页。首页、搜索结果、标签页、收藏夹都用它。
+struct NHGalleryList<Header: View>: View {
+    let pager: NHPager<NHGallerySummary>
+    var emptyText = "这里没有作品"
+    @ViewBuilder var header: () -> Header
+
+    var body: some View {
+        List {
+            header()
+
+            ForEach(pager.items) { gallery in
+                NavigationLink(value: NHRoute.detail(gallery)) {
+                    NHGalleryRow(gallery: gallery)
+                }
+                .accessibilityIdentifier("nh.gallery.\(gallery.id)")
+            }
+
+            NHPagerFooter(pager: pager)
+                .listRowSeparator(.hidden)
+        }
+        .listStyle(.plain)
+        .overlay {
+            if pager.items.isEmpty {
+                if let message = pager.errorMessage {
+                    NHFailureView(message: message) {
+                        Task { await pager.loadMore() }
+                    }
+                } else if pager.hasLoaded, !pager.isLoading {
+                    ContentUnavailableView(emptyText, systemImage: "tray")
+                        .accessibilityIdentifier("nh.list.empty")
+                }
+            }
+        }
+    }
+}
+
+extension NHGalleryList where Header == EmptyView {
+    init(pager: NHPager<NHGallerySummary>, emptyText: String = "这里没有作品") {
+        self.pager = pager
+        self.emptyText = emptyText
+        self.header = { EmptyView() }
+    }
+}

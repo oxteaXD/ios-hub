@@ -31,5 +31,7 @@ enum HubModuleRegistry {
         PixivModule.descriptor,
         // 哔咔不是整个搬来的上游应用：界面是这里自己写的（App/Modules/Bika），只有接口照着开源客户端来。
         BikaModule.descriptor,
+        // nhentai 也是这里自己写的界面（App/Modules/NHentai），排版照 EhPanda，接口是站点的公开接口。
+        NHModule.descriptor,
     ]
 }

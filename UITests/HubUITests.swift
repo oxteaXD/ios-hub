@@ -616,6 +616,194 @@ final class HubUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
     }
 
+    /// nhentai 是启动页上的第四本书，界面是这里自己写的。从启动页进去能看到四个标签页，回到启动页再进去还在。
+    ///
+    /// 进去之后看到的是站点内容（不登录也有），所以这里不截图、不记录文字，只看标签页在不在；
+    /// 界面里的流程由 `testNHentaiFlowWithFakeData` 用假数据走。
+    @MainActor
+    func testNHentaiOpensFromLauncher() throws {
+        let app = makeApp(["-hub.autoEnterLastModule", "NO"])
+        app.launch()
+
+        let card = element("hub.module.nhentai", in: app)
+        let switcher = element("hub.switcher", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 60), "启动页上没有出现 nhentai 的那本书")
+
+        card.tap()
+        XCTAssertTrue(switcher.waitForExistence(timeout: 60), "进入 nhentai 后没有出现悬浮按钮")
+        XCTAssertEqual(switcher.value as? String, "nhentai")
+        for title in ["首页", "收藏", "搜索", "设置"] {
+            XCTAssertTrue(tabButton(title, in: app).waitForExistence(timeout: 30), "nhentai 里没有「\(title)」这个标签页")
+        }
+        print("HUBUI|nhentai|从启动页进入了 nhentai，四个标签页都在（内容不记录）")
+
+        switcher.tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 30), "从 nhentai 轻点悬浮按钮后没有回到启动页")
+        card.tap()
+        XCTAssertTrue(tabButton("首页", in: app).waitForExistence(timeout: 30), "第二次进入 nhentai 没有出现标签页")
+
+        XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
+    }
+
+    /// nhentai 网页登录里「从网页存的东西里挑登录令牌」那一步：拿几组假的存储内容，
+    /// 看令牌能不能挑出来、不是令牌的会不会被挑进去。真的网页要登录才看得到，云端测不了。
+    @MainActor
+    func testNHentaiTokenScan() throws {
+        let app = makeApp(["-hub.autoEnterLastModule", "NO", "-hub.probe", "nhTokenScan"])
+        app.launch()
+
+        let result = element("probe.nh.tokenScan", in: app)
+        XCTAssertTrue(waitUntil(timeout: 90) { result.exists && !result.label.isEmpty }, "没有读到挑令牌的自检结果")
+        print("HUBUI|nhentai 挑令牌|\(result.label)")
+        XCTAssertFalse(result.label.contains("不对"), "有几组没挑对，见测试结果里的「nhentai 挑令牌」")
+
+        XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
+    }
+
+    /// nhentai 的界面，接口换成一份假数据，走一遍：
+    /// 首页出来最新的 → 设置里用 API Key 登录（不对的有提示）→ 首页滑到底自动取第二页 → 进详情、加收藏
+    /// → 上下滚动读到结尾、右滑回详情并记住看到哪里 → 换成左右翻页、往左翻一页、从中间往右翻回去、
+    /// 从屏幕最左边右滑回详情 → 点标签进标签页 → 收藏夹里有刚收藏的 → 搜索 → 浏览历史。
+    /// 假数据里没有任何真实内容，所以界面上的文字可以照常记录。
+    @MainActor
+    func testNHentaiFlowWithFakeData() throws {
+        let app = makeApp(["-hub.autoEnterLastModule", "NO", "-hub.probe", "nhFlow"])
+        app.launch()
+
+        // 首页。
+        let firstGallery = element("nh.gallery.1", in: app)
+        XCTAssertTrue(firstGallery.waitForExistence(timeout: 90), "nhentai 的首页上没有出现最新的作品")
+        XCTAssertTrue(element("nh.popular.501", in: app).waitForExistence(timeout: 20), "首页上没有出现热门的作品")
+        settle(1)
+        report("nhentai 的首页", app)
+
+        // 设置：用 API Key 登录。假数据里不打开真的网页，登录页直接是填 API Key 的样子。
+        tabButton("设置", in: app).tap()
+        let login = element("nh.settings.login", in: app)
+        XCTAssertTrue(login.waitForExistence(timeout: 20), "设置里没有「登录」")
+        login.tap()
+        let key = element("nh.login.apiKey", in: app)
+        XCTAssertTrue(key.waitForExistence(timeout: 20), "点登录之后没有出现填 API Key 的地方")
+        key.tap()
+        key.typeText("wrong\n")
+        let loginError = element("nh.login.error", in: app)
+        XCTAssertTrue(loginError.waitForExistence(timeout: 20), "API Key 不对时没有给出提示")
+        print("HUBUI|nhentai|API Key 不对时的提示：\(loginError.label)")
+        key.tap()
+        key.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8) + "probe\n")
+        let user = element("nh.settings.user", in: app)
+        XCTAssertTrue(waitUntil(timeout: 20) { user.exists && user.label.contains("测试用户") }, "登录之后设置里没有显示账号")
+        settle(1)
+        report("nhentai 的设置", app)
+
+        // 首页滑到底，第二页自动取回来。
+        tabButton("首页", in: app).tap()
+        let secondPage = element("nh.gallery.26", in: app)
+        var swipes = 0
+        while !secondPage.exists, swipes < 15 {
+            app.swipeUp()
+            swipes += 1
+        }
+        XCTAssertTrue(secondPage.waitForExistence(timeout: 15), "首页滑到底之后没有自动取下一页")
+        print("HUBUI|nhentai|首页往下滑了 \(swipes) 次，第二页取回来了")
+        secondPage.tap()
+
+        // 详情：标题、标签、收藏。
+        let title = element("nh.detail.title", in: app)
+        XCTAssertTrue(title.waitForExistence(timeout: 30), "点作品之后没有进入详情页")
+        XCTAssertEqual(title.label, "测试作品 26")
+        let tag = element("nh.tag.9201", in: app)
+        XCTAssertTrue(tag.waitForExistence(timeout: 20), "详情页里没有出现标签")
+        let favorite = element("nh.detail.favorite", in: app)
+        XCTAssertTrue(waitUntil(timeout: 20) { favorite.exists && favorite.isEnabled }, "详情页里没有能点的收藏按钮")
+        XCTAssertFalse(favorite.label.contains("已收藏"), "还没点过收藏，按钮不应该是已收藏")
+        favorite.tap()
+        XCTAssertTrue(waitUntil(timeout: 20) { favorite.label.contains("已收藏") }, "点收藏之后按钮没有变成已收藏")
+        settle(1)
+        report("nhentai 的详情页", app)
+
+        // 上下滚动读到结尾。
+        let read = element("nh.detail.read", in: app)
+        XCTAssertTrue(read.label.contains("开始阅读"), "没看过的作品，阅读按钮应当是「开始阅读」")
+        read.tap()
+        XCTAssertTrue(element("nh.reader.page.0", in: app).waitForExistence(timeout: 30), "点开始阅读之后没有进入阅读页")
+        let progress = element("nh.reader.progress", in: app)
+        XCTAssertTrue(waitUntil(timeout: 20) { progress.exists && progress.label == "1 / 12" }, "阅读页一开始的进度不是 1 / 12")
+        let end = element("nh.reader.end", in: app)
+        var readerSwipes = 0
+        while !end.exists, readerSwipes < 25 {
+            app.swipeUp()
+            readerSwipes += 1
+        }
+        XCTAssertTrue(end.waitForExistence(timeout: 15), "阅读页滑到底没有出现「看完了」")
+        print("HUBUI|nhentai|上下滚动往下滑了 \(readerSwipes) 次到结尾，这时的进度：\(progress.exists ? progress.label : "读不到")")
+        XCTAssertNotEqual(progress.label, "1 / 12", "滑到结尾之后，进度还停在第 1 张")
+        edgeSwipeBack(in: app)
+        XCTAssertTrue(title.waitForExistence(timeout: 20), "在阅读页从屏幕左边缘右滑，没有回到详情页")
+        XCTAssertTrue(waitUntil(timeout: 20) { read.label.contains("接着看") }, "回到详情页之后，没有记住看到哪里")
+        print("HUBUI|nhentai|右滑回到了详情页，阅读按钮变成：\(read.label)")
+
+        // 左右翻页：从预览的第一张进去，在右上角换成左右翻页。
+        let preview = element("nh.preview.0", in: app)
+        var detailSwipes = 0
+        while !(preview.exists && preview.isHittable), detailSwipes < 6 {
+            app.swipeUp()
+            detailSwipes += 1
+        }
+        XCTAssertTrue(preview.isHittable, "详情页里点不到第一张预览")
+        preview.tap()
+        XCTAssertTrue(waitUntil(timeout: 20) { progress.exists && progress.label == "1 / 12" }, "从第一张预览进去，进度不是 1 / 12")
+        element("nh.reader.mode", in: app).tap()
+        let horizontal = app.buttons["左右翻页"]
+        XCTAssertTrue(horizontal.waitForExistence(timeout: 10), "阅读页右上角的菜单里没有「左右翻页」")
+        horizontal.tap()
+        settle(1)
+        app.swipeLeft()
+        XCTAssertTrue(waitUntil(timeout: 10) { progress.label == "2 / 12" }, "左右翻页时往左滑，没有翻到第 2 页（现在是 \(progress.label)）")
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
+        middle.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)))
+        XCTAssertTrue(waitUntil(timeout: 10) { progress.label == "1 / 12" }, "左右翻页时从中间往右滑，没有翻回第 1 页")
+        XCTAssertFalse(title.exists, "从中间往右滑应当是翻页，不应该退出阅读页")
+        report("nhentai 的阅读页（左右翻页）", app)
+        edgeSwipeBack(in: app)
+        XCTAssertTrue(title.waitForExistence(timeout: 20), "左右翻页时从屏幕最左边右滑，没有回到详情页")
+        print("HUBUI|nhentai|左右翻页：往左翻一页、往右翻回来、从最左边右滑返回，都对")
+
+        // 标签页。
+        var tagSwipes = 0
+        while !(tag.exists && tag.isHittable), tagSwipes < 6 {
+            app.swipeDown()
+            tagSwipes += 1
+        }
+        tag.tap()
+        XCTAssertTrue(element("nh.gallery.2001", in: app).waitForExistence(timeout: 20), "点标签之后没有出现这个标签下的作品")
+        report("nhentai 的标签页", app)
+
+        // 收藏夹里有刚收藏的那一本。
+        tabButton("收藏", in: app).tap()
+        XCTAssertTrue(element("nh.gallery.26", in: app).waitForExistence(timeout: 20), "收藏夹里没有刚收藏的那一本")
+        report("nhentai 的收藏", app)
+
+        // 搜索。
+        tabButton("搜索", in: app).tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 20), "搜索页上没有搜索框")
+        field.tap()
+        field.typeText("测试\n")
+        XCTAssertTrue(element("nh.gallery.1001", in: app).waitForExistence(timeout: 20), "搜索之后没有出现结果")
+        report("nhentai 的搜索结果", app)
+
+        // 浏览历史。
+        tabButton("设置", in: app).tap()
+        let history = element("nh.settings.history", in: app)
+        XCTAssertTrue(history.waitForExistence(timeout: 20), "设置里没有浏览历史")
+        history.tap()
+        XCTAssertTrue(element("nh.history.26", in: app).waitForExistence(timeout: 20), "浏览历史里没有刚才看的那一本")
+        report("nhentai 的浏览历史", app)
+
+        XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
+    }
+
     /// Pixiv 的颜色预设已经去掉：设置向导的「外观与画质」一步里只剩主题模式，没有「主题强调色」。
     ///
     /// 向导不需要登录，也不联网。这个测试停在向导的最后一步，不点「完成设置」，
@@ -923,8 +1111,8 @@ final class HubUITests: XCTestCase {
 
     // MARK: 辅助方法
 
-    /// 启动页是照着系统「图书」做的书架：两个分区标题都在，三本书互不重叠、都在屏幕以内，
-    /// 竖屏的 iPhone 上排在同一排。样子（封面的颜色、圆角、阴影）这里看不到，只能查位置。
+    /// 启动页是照着系统「图书」做的书架：两个分区标题都在，四本书互不重叠、都在屏幕以内，
+    /// 竖屏的 iPhone 上前三本排在同一排，第四本排在下一排。样子（封面的颜色、圆角、阴影）这里看不到，只能查位置。
     @MainActor
     private func checkLauncherShelf(in app: XCUIApplication) {
         for title in ["应用", "启动"] {
@@ -932,8 +1120,8 @@ final class HubUITests: XCTestCase {
             XCTAssertTrue(header.exists, "启动页上没有「\(title)」这个分区标题")
         }
 
-        // 两个上游应用，加上自己写的哔咔。
-        let names = ["ehpanda", "pixiv", "bika"]
+        // 两个上游应用，加上自己写的哔咔和 nhentai。
+        let names = ["ehpanda", "pixiv", "bika", "nhentai"]
         let frames = names.map { element("hub.module.\($0)", in: app).frame }
         let screen = app.frame
         print("HUBUI|启动页|几本书的位置：" + zip(names, frames).map { "\($0) \(describe($1))" }.joined(separator: "；")
@@ -958,6 +1146,9 @@ final class HubUITests: XCTestCase {
             XCTAssertEqual(frames[1].minY, frames[2].minY, accuracy: 1, "竖屏的 iPhone 上，三本书应当排在同一排")
             XCTAssertLessThan(frames[0].minX, frames[1].minX, "三本书应当按 EhPanda、Pixiv、哔咔的顺序从左到右排")
             XCTAssertLessThan(frames[1].minX, frames[2].minX, "三本书应当按 EhPanda、Pixiv、哔咔的顺序从左到右排")
+            // 竖屏的 iPhone 上一排只放得下三本，nhentai 排在第二排的最左边。
+            XCTAssertGreaterThan(frames[3].minY, frames[0].maxY, "竖屏的 iPhone 上，nhentai 应当排在第二排")
+            XCTAssertEqual(frames[3].minX, frames[0].minX, accuracy: 1, "nhentai 应当排在第二排的最左边")
         }
     }
 
@@ -1078,6 +1269,21 @@ final class HubUITests: XCTestCase {
         return dismissed
     }
 
+    /// 底部的一个标签页按钮。新系统的标签栏里它不一定算在 tabBars 下面，两处都找。
+    @MainActor
+    private func tabButton(_ title: String, in app: XCUIApplication) -> XCUIElement {
+        let inTabBar = app.tabBars.buttons[title]
+        return inTabBar.exists ? inTabBar : app.buttons[title].firstMatch
+    }
+
+    /// 从屏幕左边缘往右滑：系统的返回手势。
+    @MainActor
+    private func edgeSwipeBack(in app: XCUIApplication) {
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 3, dy: 0))
+        let target = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+        edge.press(forDuration: 0.05, thenDragTo: target)
+    }
+
     @MainActor
     private func makeApp(_ arguments: [String]) -> XCUIApplication {
         let app = XCUIApplication()
@@ -1132,6 +1338,13 @@ final class HubUITests: XCTestCase {
         let isInBika = switcher.exists && (switcher.value as? String) == "哔咔"
         if isInBika && !element("bika.login.account", in: app).exists {
             print("HUBUI|\(name)|（已经在哔咔的内容页面里，不截图也不记录文字）")
+            return
+        }
+
+        // nhentai 不登录就能看到站点内容，从启动页进去之后的页面一律不记录。
+        // 用假数据走流程的那一项不经过启动页，没有悬浮按钮，不受这里影响：假数据里没有真实内容。
+        if switcher.exists && (switcher.value as? String) == "nhentai" {
+            print("HUBUI|\(name)|（已经在 nhentai 的页面里，不截图也不记录文字）")
             return
         }
 

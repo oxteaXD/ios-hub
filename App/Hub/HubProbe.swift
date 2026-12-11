@@ -33,6 +33,12 @@ enum HubProbe {
         case "bikaFlow":
             // 哔咔的界面，接口换成假数据，从登录页开始。
             return BikaProbe.flow()
+        case "nhFlow":
+            // nhentai 的界面，接口换成假数据，从首页开始。
+            return NHProbe.flow()
+        case "nhTokenScan":
+            // nhentai 网页登录：从网页存的东西里挑登录令牌的那一步，拿几组假的存储内容试。
+            return NHProbe.tokenScan()
         case "bikaSignature":
             // 哔咔的请求签名：拿几组固定的输入，和记下的答案对。
             return BikaProbe.signature()
