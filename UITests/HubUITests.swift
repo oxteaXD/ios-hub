@@ -760,8 +760,8 @@ final class HubUITests: XCTestCase {
         settle(1)
         app.swipeLeft()
         XCTAssertTrue(waitUntil(timeout: 10) { progress.label == "2 / 12" }, "左右翻页时往左滑，没有翻到第 2 页（现在是 \(progress.label)）")
-        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
-        middle.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)))
+        // 从屏幕中间快速右滑（起点远在最左边那一指宽之外）。不用慢慢拖：按页翻的时候拖到一半正好在中线上，翻不翻都有可能。
+        app.swipeRight()
         XCTAssertTrue(waitUntil(timeout: 10) { progress.label == "1 / 12" }, "左右翻页时从中间往右滑，没有翻回第 1 页")
         XCTAssertFalse(title.exists, "从中间往右滑应当是翻页，不应该退出阅读页")
         report("nhentai 的阅读页（左右翻页）", app)
