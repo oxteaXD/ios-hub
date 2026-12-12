@@ -19,6 +19,7 @@ enum NHProbe {
             NHHomeModel.shared.enterProbeMode()
             NHFavoritesModel.shared.reset()
             NHPopularModel.shared.enterProbeMode()
+            NHFavoriteMarks.shared.enterProbeMode()
             // 一份假的小译名表：标签「probe tag」译成「测试标签」，不联网更新。
             NHTranslations.shared.enterProbeMode(tables: ["tag": ["probe tag": "测试标签"]])
         }

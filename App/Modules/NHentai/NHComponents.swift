@@ -1,6 +1,7 @@
 import Kingfisher
 import Observation
 import SwiftUI
+import UIKit
 
 // nhentai 各个页面共用的小部件。
 
@@ -76,6 +77,7 @@ struct NHCover: View {
             .frame(width: width, height: (width / aspect).rounded())
             .hubCover()
             .accessibilityHidden(true)
+            .nhFavoriteRibbon(id: gallery.id, width: width >= 110 ? 15 : 12)
     }
 }
 
@@ -448,4 +450,127 @@ extension NHGalleryList where Header == EmptyView {
         self.showsRank = showsRank
         self.header = { EmptyView() }
     }
+}
+
+// MARK: - 已收藏的书签
+
+/// 已收藏的作品有哪些。
+///
+/// 接口的列表里不带收藏状态，所以和 EhPanda 一样边看边记：收藏夹里取回来的、详情页里看到收藏着的、
+/// 自己点了收藏的记下来；详情页里看到没收藏的、点了取消收藏的去掉。存在本机，退出登录时清掉。
+/// 没在这台设备上见过的收藏（比如在网页上收藏、还没在收藏夹里翻到的）标不出来。
+@Observable
+final class NHFavoriteMarks {
+    static let shared = NHFavoriteMarks()
+
+    private static let key = "hub.nhentai.favoriteIDs"
+
+    private(set) var ids: Set<Int> = []
+    @ObservationIgnored private var store: UserDefaults? = .standard
+
+    private init() {
+        ids = Set(UserDefaults.standard.array(forKey: Self.key) as? [Int] ?? [])
+    }
+
+    func contains(_ id: Int) -> Bool {
+        ids.contains(id)
+    }
+
+    func set(_ id: Int, favorited: Bool) {
+        if favorited {
+            guard !ids.contains(id) else { return }
+            ids.insert(id)
+        } else {
+            guard ids.contains(id) else { return }
+            ids.remove(id)
+        }
+        save()
+    }
+
+    func insert(_ list: [Int]) {
+        let fresh = Set(list).subtracting(ids)
+        guard !fresh.isEmpty else { return }
+        ids.formUnion(fresh)
+        save()
+    }
+
+    func clear() {
+        ids = []
+        save()
+    }
+
+    private func save() {
+        store?.set(Array(ids), forKey: Self.key)
+    }
+
+    #if DEBUG
+    func enterProbeMode() {
+        store = nil
+        ids = []
+    }
+    #endif
+}
+
+extension EnvironmentValues {
+    /// 设成 false 的那一片界面不画收藏书签：收藏夹里全是已收藏的，每一本都画没有意义。
+    @Entry var nhShowsFavoriteRibbon: Bool = true
+}
+
+extension View {
+    /// 这本作品已经收藏的话，在封面右上角垂一条黄色书签，样子和 EhPanda 里的一样。加在已经裁好圆角的封面上。
+    func nhFavoriteRibbon(id: Int, width: CGFloat = 12) -> some View {
+        modifier(NHFavoriteRibbonModifier(id: id, width: width))
+    }
+}
+
+private struct NHFavoriteRibbonModifier: ViewModifier {
+    @Environment(\.nhShowsFavoriteRibbon) private var isEnabled
+
+    let id: Int
+    let width: CGFloat
+
+    func body(content: Content) -> some View {
+        let isFavorited = isEnabled && NHFavoriteMarks.shared.contains(id)
+        content
+            .overlay(alignment: .topTrailing) {
+                if isFavorited {
+                    NHRibbonShape()
+                        .fill(Color.nhFavoriteYellow)
+                        .frame(width: width, height: (width * 1.9).rounded())
+                        // 封面什么颜色都有，垫一点阴影，浅色的封面上也分得出丝带的边。
+                        .shadow(color: .black.opacity(0.28), radius: 1.5, x: 0, y: 1)
+                        .padding(.horizontal, 9)
+                        // 比封面的上边高出一小截，像夹在书里露出来的书签。
+                        .offset(y: -3)
+                        .transition(.opacity)
+                        .accessibilityElement()
+                        .accessibilityLabel(Text("已收藏"))
+                        .accessibilityIdentifier("nh.favorite.\(id)")
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: isFavorited)
+    }
+}
+
+/// 书签本体：一条竖着的丝带，下端剪出一个燕尾。和 EhPanda 那边（bridges/ehpanda/AppComponents/HubFavoriteRibbon.swift）一样。
+private struct NHRibbonShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY - rect.width * 0.42))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+extension Color {
+    /// 收藏书签的黄色，和 EhPanda 里的一样：浅色界面 #F5B300，深色界面 #FFD60A。
+    static let nhFavoriteYellow = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 1.0, green: 0.84, blue: 0.04, alpha: 1)
+            : UIColor(red: 0.96, green: 0.70, blue: 0.0, alpha: 1)
+    })
 }

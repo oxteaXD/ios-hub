@@ -752,8 +752,11 @@ final class HubUITests: XCTestCase {
         let favorite = element("nh.detail.favorite", in: app)
         XCTAssertTrue(waitUntil(timeout: 20) { favorite.exists && favorite.isEnabled }, "详情页里没有能点的收藏按钮")
         XCTAssertFalse(favorite.label.contains("已收藏"), "还没点过收藏，按钮不应该是已收藏")
+        let ribbon = element("nh.favorite.26", in: app)
+        XCTAssertFalse(ribbon.exists, "还没收藏，封面上不应该有黄色书签")
         favorite.tap()
         XCTAssertTrue(waitUntil(timeout: 20) { favorite.label.contains("已收藏") }, "点收藏之后按钮没有变成已收藏")
+        XCTAssertTrue(ribbon.waitForExistence(timeout: 10), "收藏之后详情页的封面上没有黄色书签")
         settle(1)
         report("nhentai 的详情页", app)
 
@@ -843,9 +846,11 @@ final class HubUITests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 10) { !secondCondition.exists }, "点 × 之后条件没有去掉")
         XCTAssertTrue(taggedFirst.waitForExistence(timeout: 20), "去掉条件之后列表没有回到这个标签下的作品")
 
-        // 收藏夹里有刚收藏的那一本。
+        // 收藏夹里有刚收藏的那一本。收藏夹里全是收藏的，不挂书签。
         tabButton("收藏", in: app).tap()
-        XCTAssertTrue(element("nh.gallery.26", in: app).waitForExistence(timeout: 20), "收藏夹里没有刚收藏的那一本")
+        let favoriteRow = element("nh.gallery.26", in: app)
+        XCTAssertTrue(favoriteRow.waitForExistence(timeout: 20), "收藏夹里没有刚收藏的那一本")
+        XCTAssertFalse(element("nh.favorite.26", in: app).exists || favoriteRow.label.contains("已收藏"), "收藏夹里不应该再挂收藏书签（现在是「\(favoriteRow.label)」）")
         report("nhentai 的收藏", app)
 
         // 搜索。
@@ -877,7 +882,14 @@ final class HubUITests: XCTestCase {
         let history = element("nh.settings.history", in: app)
         XCTAssertTrue(history.waitForExistence(timeout: 20), "设置里没有浏览历史")
         history.tap()
-        XCTAssertTrue(element("nh.history.26", in: app).waitForExistence(timeout: 20), "浏览历史里没有刚才看的那一本")
+        let historyRow = element("nh.history.26", in: app)
+        XCTAssertTrue(historyRow.waitForExistence(timeout: 20), "浏览历史里没有刚才看的那一本")
+        // 列表里收藏过的封面上挂着书签。整行可能被合成一个元素，那时书签的「已收藏」在这一行的文字里。
+        XCTAssertTrue(element("nh.favorite.26", in: app).exists || historyRow.label.contains("已收藏"), "列表里收藏过的那一本没有标出已收藏（现在是「\(historyRow.label)」）")
+        let otherRow = element("nh.history.1", in: app)
+        if otherRow.exists {
+            XCTAssertFalse(element("nh.favorite.1", in: app).exists || otherRow.label.contains("已收藏"), "没收藏的不应该标已收藏")
+        }
         report("nhentai 的浏览历史", app)
 
         XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")

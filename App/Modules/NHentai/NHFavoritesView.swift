@@ -19,7 +19,9 @@ final class NHFavoritesModel {
 
     private static func fetcher(sort: NHFavoriteSort, query: String) -> @MainActor (Int) async throws -> NHPage<NHGallerySummary> {
         { page in
-            try await NHSession.shared.service.favorites(query: query, sort: sort, page: page)
+            let result = try await NHSession.shared.service.favorites(query: query, sort: sort, page: page)
+            NHFavoriteMarks.shared.insert(result.result.map(\.id))
+            return result
         }
     }
 
@@ -51,6 +53,7 @@ struct NHFavoritesView: View {
         Group {
             if session.isSignedIn {
                 NHGalleryList(pager: model.pager, emptyText: model.query.isEmpty ? "收藏夹是空的" : "没有找到作品")
+                    .environment(\.nhShowsFavoriteRibbon, false)
                     .searchable(text: $searchText, prompt: "在收藏里找")
                     .onSubmit(of: .search) {
                         Task { await model.reload(query: searchText) }

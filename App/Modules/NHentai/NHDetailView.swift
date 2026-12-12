@@ -39,6 +39,10 @@ final class NHDetailModel {
             gallery = detail
             summary = detail.summary
             isFavorited = detail.isFavorited ?? false
+            // 登录了服务器才给收藏状态；没给的话不动记下的。
+            if let favorited = detail.isFavorited, NHSession.shared.isSignedIn {
+                NHFavoriteMarks.shared.set(galleryID, favorited: favorited)
+            }
             NHHistory.shared.visit(detail.summary)
         } catch is CancellationError {
         } catch {
@@ -57,6 +61,7 @@ final class NHDetailModel {
         do {
             let state = try await NHSession.shared.service.setFavorite(!isFavorited, galleryID: galleryID)
             isFavorited = state.favorited
+            NHFavoriteMarks.shared.set(galleryID, favorited: state.favorited)
             if let count = state.numFavorites {
                 gallery?.numFavorites = count
             }

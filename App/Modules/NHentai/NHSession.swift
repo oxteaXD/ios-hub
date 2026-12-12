@@ -151,6 +151,7 @@ final class NHSession {
         refreshTask = nil
         saveCredential()
         NHFavoritesModel.shared.reset()
+        NHFavoriteMarks.shared.clear()
     }
 
     /// 服务器说登录凭据失效了。
