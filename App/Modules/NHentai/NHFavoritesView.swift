@@ -122,6 +122,7 @@ struct NHSearchView: View {
     @State private var text = ""
     @State private var popularTags: [NHTag] = []
     @State private var tagError: String?
+    @State private var suggestions: [NHTagSuggestion] = []
 
     var body: some View {
         List {
@@ -170,9 +171,8 @@ struct NHSearchView: View {
                     FlowLayout(spacing: 6) {
                         ForEach(popularTags) { tag in
                             NavigationLink(value: NHRoute.list(.tag(tag))) {
-                                Text(tag.name)
+                                NHTagLabel(tag: tag)
                                     .font(.footnote)
-                                    .lineLimit(1)
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 5)
                                     .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 6))
@@ -199,12 +199,57 @@ struct NHSearchView: View {
         }
         .navigationTitle("搜索")
         .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "关键词、标签或作品编号")
+        .searchSuggestions {
+            ForEach(suggestions) { suggestion in
+                NHSuggestionRow(suggestion: suggestion)
+                    .searchCompletion(NHSearchToken.complete(text, with: suggestion))
+                    .accessibilityIdentifier("nh.suggestion.\(suggestion.id)")
+            }
+        }
         .onSubmit(of: .search) {
             submit()
+        }
+        .task(id: text) {
+            // 停手 0.3 秒再去要联想，打字时不每个字都发一次请求（接口一分钟只让要 30 次）。
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            await loadSuggestions()
         }
         .task {
             if popularTags.isEmpty {
                 await loadTags()
+            }
+        }
+    }
+
+    /// 和网站一样，按搜索框里正在打的那个词联想标签。打的是中文就在本机的译名里找。
+    private func loadSuggestions() async {
+        let token = NHSearchToken.current(in: text)
+        let word = token.word
+        guard !word.isEmpty else {
+            suggestions = []
+            return
+        }
+        if NHSearchToken.containsCJK(word) {
+            suggestions = NHTranslations.shared.search(chinese: word, limit: 30)
+                .filter { token.type == nil || $0.type == token.type }
+                .prefix(15)
+                .map { $0 }
+            return
+        }
+        guard word.count >= 2 else {
+            suggestions = []
+            return
+        }
+        do {
+            let tags = try await session.service.searchTags(word, type: token.type, limit: 15)
+            suggestions = tags.map {
+                NHTagSuggestion(type: $0.type, name: $0.name, translation: NHTagText.translated($0), count: $0.count)
+            }
+        } catch {
+            // 联想没要到不提示，照样能搜。
+            if !(error is CancellationError) {
+                suggestions = []
             }
         }
     }
@@ -274,6 +319,102 @@ struct NHHistoryView: View {
             Button("清除", role: .destructive) {
                 history.clear()
             }
+        }
+    }
+}
+
+// MARK: - 搜索联想
+
+/// 联想里的一行：中文名（没有就是原名）、英文原名，右边是类型和作品数。
+private struct NHSuggestionRow: View {
+    let suggestion: NHTagSuggestion
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(suggestion.translation ?? suggestion.name)
+                    .foregroundStyle(.primary)
+                if suggestion.translation != nil {
+                    Text(suggestion.name)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(NHTagNames.typeTitle(suggestion.type))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let count = suggestion.count {
+                    Text(NHFormat.count(count))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+            }
+        }
+    }
+}
+
+/// 搜索框里的文字怎么拆：最后那个词是正在打的，联想只管它；选了联想就把它换成 `类型:名字`。
+nonisolated enum NHSearchToken {
+    nonisolated struct Token {
+        /// 正在打的词之前的那一段，原样保留。
+        var prefix: String
+        /// 前面带着减号（排除）。
+        var negated: Bool
+        /// 写了 `artist:` 这种前缀时的类型。
+        var type: String?
+        /// 去掉前缀和引号之后的词。
+        var word: String
+    }
+
+    static let types: Set<String> = ["tag", "artist", "parody", "character", "group", "language", "category"]
+
+    static func current(in text: String) -> Token {
+        // 找最后一个不在引号里的空格。
+        var start = text.startIndex
+        var inQuotes = false
+        var index = text.startIndex
+        while index < text.endIndex {
+            let character = text[index]
+            if character == "\"" {
+                inQuotes.toggle()
+            } else if character == " ", !inQuotes {
+                start = text.index(after: index)
+            }
+            index = text.index(after: index)
+        }
+        var token = String(text[start...])
+        let prefix = String(text[..<start])
+        let negated = token.hasPrefix("-")
+        if negated {
+            token.removeFirst()
+        }
+        var type: String?
+        if let colon = token.firstIndex(of: ":") {
+            let name = token[..<colon].lowercased()
+            if types.contains(name) {
+                type = name
+                token = String(token[token.index(after: colon)...])
+            }
+        }
+        let word = token.trimmingCharacters(in: CharacterSet(charactersIn: "\" ")).lowercased()
+        return Token(prefix: prefix, negated: negated, type: type, word: word)
+    }
+
+    /// 选了一个联想之后搜索框里的样子：前面的照旧，正在打的词换成 `类型:名字`，后面留一个空格好接着打。
+    static func complete(_ text: String, with suggestion: NHTagSuggestion) -> String {
+        let token = current(in: text)
+        return token.prefix + (token.negated ? "-" : "") + suggestion.queryToken + " "
+    }
+
+    static func containsCJK(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            (0x4E00...0x9FFF).contains(scalar.value) || (0x3400...0x4DBF).contains(scalar.value)
+                || (0x3040...0x30FF).contains(scalar.value)
         }
     }
 }

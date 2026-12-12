@@ -64,6 +64,9 @@ targets:
       # Pixiv 的标签翻译数据，由 scripts/prepare.py 生成。
       - path: generated/tags.json
         buildPhase: resources
+      # nhentai 的标签中文译名，由 scripts/prepare.py 生成。
+      - path: generated/nhentai-tags.json
+        buildPhase: resources
       # EhPanda 设置里「更换图标」用到的图标文件，它按文件名从主 bundle 里找。
       - path: upstream/EhPanda/App/Icons
         buildPhase: resources

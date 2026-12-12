@@ -20,6 +20,8 @@ protocol NHService {
 
     /// 某一类标签，按热门排。
     func tags(type: String, perPage: Int) async throws -> [NHTag]
+    /// 搜索框的联想：名字以这几个字母开头的标签。`type` 为 nil 时所有类型都找。
+    func searchTags(_ prefix: String, type: String?, limit: Int) async throws -> [NHTag]
 
     /// 用这份凭据取自己的资料：验证凭据对不对时用。
     func me(credential: NHCredentialChoice) async throws -> NHUser
@@ -75,6 +77,14 @@ struct NHLiveService: NHService {
     func tags(type: String, perPage: Int) async throws -> [NHTag] {
         let path = "tags/\(NHAPI.encode(type))?sort=popular&page=1&per_page=\(perPage)"
         return try await client.send("GET", path, credential: .none, as: NHPage<NHTag>.self).result
+    }
+
+    func searchTags(_ prefix: String, type: String?, limit: Int) async throws -> [NHTag] {
+        var body: [String: Any] = ["query": prefix, "limit": min(max(limit, 1), 50)]
+        if let type {
+            body["type"] = type
+        }
+        return try await client.send("POST", "tags/search", body: body, credential: .none, as: [NHTag].self)
     }
 
     func me(credential: NHCredentialChoice) async throws -> NHUser {

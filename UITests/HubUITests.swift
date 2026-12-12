@@ -660,10 +660,28 @@ final class HubUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
     }
 
+    /// nhentai 的标签译名：安装包里带着构建时下载的那一份，常见标签查得到，作者不翻译，Markdown 小图标清干净了，
+    /// 搜索联想按最后一个词拆得对。只打印数量和对错，不打印译名。
+    @MainActor
+    func testNHentaiBundledTranslations() throws {
+        let app = makeApp(["-hub.autoEnterLastModule", "NO", "-hub.probe", "nhTranslations"])
+        app.launch()
+
+        let result = element("probe.nh.translations", in: app)
+        XCTAssertTrue(waitUntil(timeout: 90) { result.exists && result.label.contains("联想拆词") }, "没有读到标签译名的自检结果")
+        print("HUBUI|nhentai 标签译名|\(result.label)")
+        XCTAssertFalse(result.label.contains("tag 0 条"), "安装包里没有带标签译名（构建时下载失败了？）")
+        XCTAssertFalse(result.label.contains("不对"), "标签译名的自检有一项不对，见测试结果里的「nhentai 标签译名」")
+        XCTAssertTrue(result.label.contains("常见标签查到译名：5 / 5"), "常见标签没有全部查到译名")
+
+        XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
+    }
+
     /// nhentai 的界面，接口换成一份假数据，走一遍：
-    /// 首页出来最新的 → 设置里用 API Key 登录（不对的有提示）→ 首页滑到底自动取第二页 → 进详情、加收藏
+    /// 首页出来最新的 → 「热门」的「查看全部」进热门页面、换时间范围 → 设置里用 API Key 登录（不对的有提示）→ 首页滑到底自动取第二页 → 进详情、加收藏
     /// → 上下滚动读到结尾、右滑回详情并记住看到哪里 → 换成左右翻页、往左翻一页、从中间往右翻回去、
-    /// 从屏幕最左边右滑回详情 → 点标签进标签页 → 收藏夹里有刚收藏的 → 搜索 → 浏览历史。
+    /// 从屏幕最左边右滑回详情 → 点标签进标签页 → 收藏夹里有刚收藏的
+    /// → 搜索框里打英文、打中文都有联想，选联想填进搜索框再搜 → 浏览历史。
     /// 假数据里没有任何真实内容，所以界面上的文字可以照常记录。
     @MainActor
     func testNHentaiFlowWithFakeData() throws {
@@ -676,6 +694,21 @@ final class HubUITests: XCTestCase {
         XCTAssertTrue(element("nh.popular.501", in: app).waitForExistence(timeout: 20), "首页上没有出现热门的作品")
         settle(1)
         report("nhentai 的首页", app)
+
+        // 热门页面：从首页「热门」旁边的「查看全部」进去，带名次，换成本周也有。
+        let popularAll = element("nh.home.popularAll", in: app)
+        XCTAssertTrue(popularAll.waitForExistence(timeout: 20), "首页的「热门」旁边没有「查看全部」")
+        popularAll.tap()
+        let popularFirst = element("nh.gallery.1001", in: app)
+        XCTAssertTrue(popularFirst.waitForExistence(timeout: 20), "点「查看全部」之后没有进入热门页面")
+        XCTAssertTrue(popularFirst.label.hasPrefix("1"), "热门页面的第一行前面没有名次 1（现在是「\(popularFirst.label)」）")
+        let week = app.buttons["本周"]
+        XCTAssertTrue(week.waitForExistence(timeout: 10), "热门页面上没有「本周」")
+        week.tap()
+        XCTAssertTrue(popularFirst.waitForExistence(timeout: 20), "热门页面换成本周之后没有出现作品")
+        report("nhentai 的热门页面", app)
+        edgeSwipeBack(in: app)
+        XCTAssertTrue(firstGallery.waitForExistence(timeout: 20), "从热门页面右滑没有回到首页")
 
         // 设置：用 API Key 登录。假数据里不打开真的网页，登录页直接是填 API Key 的样子。
         tabButton("设置", in: app).tap()
@@ -714,6 +747,8 @@ final class HubUITests: XCTestCase {
         XCTAssertEqual(title.label, "测试作品 26")
         let tag = element("nh.tag.9201", in: app)
         XCTAssertTrue(tag.waitForExistence(timeout: 20), "详情页里没有出现标签")
+        XCTAssertTrue(tag.label.contains("测试标签") && tag.label.contains("probe tag"), "标签没有同时显示中文译名和英文原名（现在是「\(tag.label)」）")
+        print("HUBUI|nhentai|详情页的标签：\(tag.label)")
         let favorite = element("nh.detail.favorite", in: app)
         XCTAssertTrue(waitUntil(timeout: 20) { favorite.exists && favorite.isEnabled }, "详情页里没有能点的收藏按钮")
         XCTAssertFalse(favorite.label.contains("已收藏"), "还没点过收藏，按钮不应该是已收藏")
@@ -789,7 +824,22 @@ final class HubUITests: XCTestCase {
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 20), "搜索页上没有搜索框")
         field.tap()
-        field.typeText("测试\n")
+        // 打英文：向网站要联想（假接口给出 probe tag），联想里带着中文译名。
+        field.typeText("pro")
+        let suggestion = element("nh.suggestion.tag:probe tag", in: app)
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 20), "搜索框里打英文之后没有出现联想")
+        print("HUBUI|nhentai|打 pro 时的联想：\(suggestion.label)")
+        XCTAssertTrue(suggestion.label.contains("测试标签"), "联想里没有中文译名")
+        // 打中文：在本机的译名里找。
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "测试")
+        XCTAssertTrue(waitUntil(timeout: 20) { suggestion.exists && (field.value as? String) == "测试" }, "搜索框里打中文之后没有出现联想")
+        report("nhentai 的搜索联想", app)
+        suggestion.tap()
+        XCTAssertTrue(
+            waitUntil(timeout: 10) { (field.value as? String)?.contains(#"tag:"probe tag""#) == true },
+            "选了联想之后搜索框里不是 tag:\"probe tag\"（现在是「\(field.value as? String ?? "")」）"
+        )
+        field.typeText("\n")
         XCTAssertTrue(element("nh.gallery.1001", in: app).waitForExistence(timeout: 20), "搜索之后没有出现结果")
         report("nhentai 的搜索结果", app)
 

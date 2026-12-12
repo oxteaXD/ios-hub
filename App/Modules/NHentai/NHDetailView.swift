@@ -333,15 +333,8 @@ struct NHDetailView: View {
 
     private func tagChip(_ tag: NHTag) -> some View {
         NavigationLink(value: NHRoute.list(.tag(tag))) {
-            HStack(spacing: 4) {
-                Text(tag.type == "language" ? NHTagNames.language(tag.name) : tag.name)
-                if let count = tag.count, count > 0 {
-                    Text(NHFormat.count(count))
-                        .foregroundStyle(.tertiary)
-                }
-            }
+            NHTagLabel(tag: tag, showsCount: true)
             .font(.footnote)
-            .lineLimit(1)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 6))
@@ -351,7 +344,14 @@ struct NHDetailView: View {
             Button {
                 UIPasteboard.general.string = tag.name
             } label: {
-                Label("拷贝标签名", systemImage: "doc.on.doc")
+                Label("拷贝原名「\(tag.name)」", systemImage: "doc.on.doc")
+            }
+            if let translated = NHTagText.translated(tag) {
+                Button {
+                    UIPasteboard.general.string = translated
+                } label: {
+                    Label("拷贝中文名「\(translated)」", systemImage: "doc.on.doc")
+                }
             }
             Button {
                 session.selectedTab = .search
@@ -375,8 +375,17 @@ struct NHDetailView: View {
                     if let target = model.readingTarget(startIndex: index) {
                         NavigationLink(value: NHRoute.reader(target)) {
                             VStack(spacing: 4) {
-                                NHRemoteImage(url: servers.thumb(page.thumbnail, galleryID: gallery.id))
+                                // 先摆一个固定比例的格子，图片整张放在格子里面。
+                                // 以前是图片自己按「铺满」排，出来之后会比格子大，压到旁边几格上。
+                                Color(uiColor: .tertiarySystemFill)
                                     .aspectRatio(0.7, contentMode: .fit)
+                                    .overlay {
+                                        NHRemoteImage(
+                                            url: servers.thumb(page.thumbnail, galleryID: gallery.id),
+                                            contentMode: .fit,
+                                            placeholderColor: .clear
+                                        )
+                                    }
                                     .hubCover()
                                 Text(String(index + 1))
                                     .font(.caption2.monospacedDigit())

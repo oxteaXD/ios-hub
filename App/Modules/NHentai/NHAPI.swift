@@ -120,7 +120,7 @@ final class NHClient {
     ///   - path: 相对路径，带查询串，不带开头的斜杠。查询串里的文字要先用 `NHAPI.encode` 编码。
     ///   - credential: 要带的登录凭据。`.session` 表示用现在登录着的（没登录就不带），`.none` 表示不带。
     func send<Response: Decodable>(
-        _ method: String, _ path: String, body: [String: String]? = nil,
+        _ method: String, _ path: String, body: [String: Any]? = nil,
         credential: NHCredentialChoice = .session, as type: Response.Type
     ) async throws -> Response {
         let data = try await raw(method, path, body: body, credential: credential, retryAfterRefresh: true)
@@ -132,7 +132,7 @@ final class NHClient {
     }
 
     private func raw(
-        _ method: String, _ path: String, body: [String: String]?,
+        _ method: String, _ path: String, body: [String: Any]?,
         credential choice: NHCredentialChoice, retryAfterRefresh: Bool
     ) async throws -> Data {
         guard let url = URL(string: NHAPI.baseURL + path) else {

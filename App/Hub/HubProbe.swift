@@ -36,6 +36,9 @@ enum HubProbe {
         case "nhFlow":
             // nhentai 的界面，接口换成假数据，从首页开始。
             return NHProbe.flow()
+        case "nhTranslations":
+            // nhentai 的标签译名：安装包里带没带、清理 Markdown 对不对、常见标签查不查得到。只报数量和对错。
+            return NHProbe.translations()
         case "nhTokenScan":
             // nhentai 网页登录：从网页存的东西里挑登录令牌的那一步，拿几组假的存储内容试。
             return NHProbe.tokenScan()

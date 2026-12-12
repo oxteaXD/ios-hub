@@ -18,8 +18,16 @@ enum NHProbe {
             NHTagCatalog.shared.enterProbeMode()
             NHHomeModel.shared.enterProbeMode()
             NHFavoritesModel.shared.reset()
+            NHPopularModel.shared.enterProbeMode()
+            // 一份假的小译名表：标签「probe tag」译成「测试标签」，不联网更新。
+            NHTranslations.shared.enterProbeMode(tables: ["tag": ["probe tag": "测试标签"]])
         }
         return AnyView(NHRootView().tint(NHModule.accent))
+    }
+
+    /// 标签译名的自检页。
+    static func translations() -> AnyView {
+        AnyView(NHTranslationsProbeView())
     }
 
     /// 网页登录里「从网页存的东西里挑令牌」那一步的自检页。
@@ -43,7 +51,7 @@ final class NHMockService: NHService {
     static let categoryTag = NHTag(id: 9001, type: "category", name: "doujinshi", slug: "doujinshi", count: 100)
     static let languageTag = NHTag(id: 9002, type: "language", name: "chinese", slug: "chinese", count: 100)
     static let artistTag = NHTag(id: 9101, type: "artist", name: "测试作者", slug: "probe-artist", count: 12)
-    static let plainTag = NHTag(id: 9201, type: "tag", name: "测试标签", slug: "probe-tag", count: 34)
+    static let plainTag = NHTag(id: 9201, type: "tag", name: "probe tag", slug: "probe-tag", count: 34)
 
     private var favorites: [Int] = []
 
@@ -144,6 +152,12 @@ final class NHMockService: NHService {
         }
     }
 
+    func searchTags(_ prefix: String, type: String?, limit: Int) async throws -> [NHTag] {
+        try await delay()
+        let all = [Self.plainTag, Self.artistTag, Self.categoryTag, Self.languageTag]
+        return all.filter { $0.name.lowercased().hasPrefix(prefix.lowercased()) && (type == nil || $0.type == type) }
+    }
+
     func me(credential: NHCredentialChoice) async throws -> NHUser {
         try await delay()
         switch credential {
@@ -230,6 +244,54 @@ private struct NHTokenScanProbeView: View {
         .task {
             result = NHTokenScanCheck.run()
         }
+    }
+}
+// MARK: - 标签译名
+
+/// 安装包里带的译名：各类有多少条；Markdown 清理对不对；几个常见标签查不查得到（只报对错，不写译名）；
+/// 搜索联想拆词对不对。
+private struct NHTranslationsProbeView: View {
+    @State private var result = ""
+
+    var body: some View {
+        ScrollView {
+            Text(verbatim: result)
+                .font(.footnote)
+                .padding()
+                .accessibilityIdentifier("probe.nh.translations")
+        }
+        .task {
+            result = Self.run()
+        }
+    }
+
+    private static func run() -> String {
+        var lines: [String] = []
+        let counts = NHTranslations.bundledCounts()
+        lines.append("安装包里的译名：" + ["tag", "parody", "character", "language", "category"]
+            .map { "\($0) \(counts[$0] ?? 0) 条" }.joined(separator: "、"))
+
+        let cleaned = NHTranslations.clean("![图标](https://example.com/a.webp)长筒袜") == "长筒袜"
+            && NHTranslations.clean("[链接](https://example.com)文字") == "链接文字"
+        lines.append("清理 Markdown：\(cleaned ? "对" : "不对")")
+
+        let translations = NHTranslations.shared
+        let common = ["big breasts", "sole female", "nakadashi", "full color", "stockings"]
+        let found = common.filter { translations.translation(type: "tag", name: $0) != nil }.count
+        lines.append("常见标签查到译名：\(found) / \(common.count)")
+        let skipsArtist = translations.translation(type: "artist", name: "big breasts") == nil
+        lines.append("作者不翻译：\(skipsArtist ? "对" : "不对")")
+
+        var tokenOK = true
+        let token = NHSearchToken.current(in: #"language:chinese -tag:"big bre"#)
+        tokenOK = tokenOK && token.negated && token.type == "tag" && token.word == "big bre"
+            && token.prefix == "language:chinese "
+        let suggestion = NHTagSuggestion(type: "tag", name: "big breasts", translation: nil, count: nil)
+        tokenOK = tokenOK && NHSearchToken.complete(#"language:chinese -tag:"big bre"#, with: suggestion)
+            == #"language:chinese -tag:"big breasts" "#
+        tokenOK = tokenOK && NHSearchToken.current(in: "").word.isEmpty
+        lines.append("联想拆词：\(tokenOK ? "对" : "不对")")
+        return lines.joined(separator: "；")
     }
 }
 #endif

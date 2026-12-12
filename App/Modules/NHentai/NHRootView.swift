@@ -35,6 +35,7 @@ struct NHRootView: View {
         .task {
             await NHServers.shared.load()
             await NHTagCatalog.shared.load()
+            await NHTranslations.shared.updateIfNeeded()
         }
         .task(id: session.isSignedIn) {
             if session.isSignedIn, session.user == nil {
@@ -61,6 +62,8 @@ extension View {
                 NHCommentsView(galleryID: galleryID, title: title)
             case .history:
                 NHHistoryView()
+            case .popular:
+                NHPopularView()
             }
         }
     }
@@ -162,9 +165,22 @@ struct NHHomeView: View {
     @ViewBuilder
     private var popularStrip: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HubSectionTitle("热门")
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
+            HStack(alignment: .firstTextBaseline) {
+                HubSectionTitle("热门")
+                NavigationLink(value: NHRoute.popular) {
+                    HStack(spacing: 2) {
+                        Text("查看全部")
+                        Image(systemName: "chevron.right")
+                            .imageScale(.small)
+                    }
+                    .font(.subheadline)
+                    .fixedSize()
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("nh.home.popularAll")
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
 
             if model.popular.isEmpty {
                 Group {
@@ -281,7 +297,83 @@ struct NHQueryListView: View {
         case .search(let text):
             text
         case .tag(let tag):
-            "\(NHTagNames.typeTitle(tag.type))：\(tag.name)"
+            "\(NHTagNames.typeTitle(tag.type))：\(NHTagText.plain(tag))"
+        }
+    }
+}
+
+// MARK: - 热门
+
+/// 热门页面的数据：今日、本周、本月、全部时间各一个列表，切过去再切回来不用重新取。
+@Observable
+final class NHPopularModel {
+    static let shared = NHPopularModel()
+
+    static let ranges: [NHSort] = [.popularToday, .popularWeek, .popularMonth, .popular]
+
+    var range = NHSort.popularToday
+    @ObservationIgnored private var pagers: [NHSort: NHPager<NHGallerySummary>] = [:]
+
+    /// 接口的搜索一定要有搜索词。「页数大于 0」等于不加限制，配上热门排序就是全站的热门。
+    /// 每种排序最多给 20 页（500 本）。
+    nonisolated static let everythingQuery = "pages:>0"
+
+    func pager(for range: NHSort) -> NHPager<NHGallerySummary> {
+        if let pager = pagers[range] {
+            return pager
+        }
+        let pager = NHPager<NHGallerySummary> { page in
+            try await NHSession.shared.service.search(Self.everythingQuery, sort: range, page: page)
+        }
+        pagers[range] = pager
+        return pager
+    }
+
+    #if DEBUG
+    func enterProbeMode() {
+        range = .popularToday
+        pagers = [:]
+    }
+    #endif
+}
+
+/// 热门页面：上面一排切换今日、本周、本月、全部时间，下面是带名次的列表，滑到底自动取下一页。
+struct NHPopularView: View {
+    @Bindable private var model = NHPopularModel.shared
+
+    var body: some View {
+        let pager = model.pager(for: model.range)
+        NHGalleryList(pager: pager, emptyText: "没有热门作品", showsRank: true)
+            .safeAreaInset(edge: .top) {
+                Picker("时间范围", selection: $model.range) {
+                    ForEach(NHPopularModel.ranges, id: \.self) { range in
+                        Text(Self.shortTitle(range)).tag(range)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(.bar)
+                .accessibilityIdentifier("nh.popular.range")
+            }
+            .navigationTitle("热门")
+            .navigationBarTitleDisplayMode(.inline)
+            .task(id: model.range) {
+                if !pager.hasLoaded {
+                    await pager.loadMore()
+                }
+            }
+            .refreshable {
+                await pager.reload()
+            }
+    }
+
+    private static func shortTitle(_ range: NHSort) -> String {
+        switch range {
+        case .popularToday: "今日"
+        case .popularWeek: "本周"
+        case .popularMonth: "本月"
+        default: "全部"
         }
     }
 }

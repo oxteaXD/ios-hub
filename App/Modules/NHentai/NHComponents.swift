@@ -33,11 +33,12 @@ enum NHImages {
 struct NHRemoteImage: View {
     let url: URL?
     var contentMode: SwiftUI.ContentMode = .fill
+    var placeholderColor = Color(uiColor: .secondarySystemFill)
 
     var body: some View {
         KFImage(url)
             .placeholder {
-                Color(uiColor: .secondarySystemFill)
+                placeholderColor
             }
             .downloader(NHImages.downloader)
             .targetCache(NHImages.cache)
@@ -63,6 +64,61 @@ struct NHCover: View {
             .frame(width: width, height: (width / aspect).rounded())
             .hubCover()
             .accessibilityHidden(true)
+    }
+}
+
+// MARK: - 标签的名字
+
+/// 标签显示的名字：有中文译名时是「中文 + 灰色的英文原名」，没有时只有原名。
+/// 语言、分类用自己的短名字（「中文」「同人志」），作者、社团不翻译。
+struct NHTagLabel: View {
+    let tag: NHTag
+    /// 后面要不要跟着作品数。
+    var showsCount = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let translated = NHTagText.translated(tag) {
+                Text(translated)
+                Text(tag.name)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(tag.name)
+            }
+            if showsCount, let count = tag.count, count > 0 {
+                Text(NHFormat.count(count))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .lineLimit(1)
+    }
+}
+
+enum NHTagText {
+    /// 中文名：语言、分类用自己的短名字，其余的查译名表。没有就是 nil。
+    static func translated(_ tag: NHTag) -> String? {
+        translated(type: tag.type, name: tag.name)
+    }
+
+    static func translated(type: String, name: String) -> String? {
+        switch type {
+        case "language":
+            let short = NHTagNames.language(name)
+            return short != name ? short : NHTranslations.shared.translation(type: type, name: name)
+        case "category":
+            let short = NHTagNames.category(name)
+            return short != name ? short : NHTranslations.shared.translation(type: type, name: name)
+        default:
+            return NHTranslations.shared.translation(type: type, name: name)
+        }
+    }
+
+    /// 一行字的写法（导航栏标题这种放不下两种颜色的地方）：「巨乳 big breasts」。
+    static func plain(_ tag: NHTag) -> String {
+        if let translated = translated(tag) {
+            return "\(translated) \(tag.name)"
+        }
+        return tag.name
     }
 }
 
@@ -339,15 +395,17 @@ struct NHPagerFooter<Item: Codable & Sendable & Identifiable>: View where Item.I
 struct NHGalleryList<Header: View>: View {
     let pager: NHPager<NHGallerySummary>
     var emptyText = "这里没有作品"
+    /// 每一行前面标上名次（热门页面用）。
+    var showsRank = false
     @ViewBuilder var header: () -> Header
 
     var body: some View {
         List {
             header()
 
-            ForEach(pager.items) { gallery in
+            ForEach(Array(pager.items.enumerated()), id: \.element.id) { index, gallery in
                 NavigationLink(value: NHRoute.detail(gallery)) {
-                    NHGalleryRow(gallery: gallery)
+                    NHGalleryRow(gallery: gallery, rank: showsRank ? index + 1 : nil)
                 }
                 .accessibilityIdentifier("nh.gallery.\(gallery.id)")
             }
@@ -372,9 +430,10 @@ struct NHGalleryList<Header: View>: View {
 }
 
 extension NHGalleryList where Header == EmptyView {
-    init(pager: NHPager<NHGallerySummary>, emptyText: String = "这里没有作品") {
+    init(pager: NHPager<NHGallerySummary>, emptyText: String = "这里没有作品", showsRank: Bool = false) {
         self.pager = pager
         self.emptyText = emptyText
+        self.showsRank = showsRank
         self.header = { EmptyView() }
     }
 }

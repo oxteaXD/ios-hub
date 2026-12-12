@@ -9,7 +9,8 @@
             - patches/<上游>/*.patch：标准的补丁文件，适合成片的功能改动。
             两种都要求能准确对上，否则直接报错，提醒人工核对。
 2. bridges  把 bridges/ 下的文件复制进上游模块目录（只新增文件，不改上游文件）
-3. tags     准备 Pixiv 的标签翻译数据 generated/tags.json
+3. tags     准备 Pixiv 的标签翻译数据 generated/tags.json，
+            以及 nhentai 的标签中文译名 generated/nhentai-tags.json
 4. assets   生成 EhPanda 的分类颜色资源目录 generated/EhPandaAssets.xcassets
 5. resolved 合并两个上游的依赖锁定文件，写进生成的 Xcode 工程
 
@@ -60,6 +61,18 @@ PIXIV_ENTRY_SHA256 = "2da13b2bfc99e271ae493c040d2ece5c21ecb1f023712c84aa9f2a68f7
 SKIPPED_PIN_IDENTITIES = {"swiftlintplugins"}
 
 EMPTY_TAGS = {"timestamp": "1970-01-01T00:00:00", "tags": {}}
+
+# nhentai 的标签中文译名取自 EhPanda 用的同一份标签库（简体中文那一份）。
+NHENTAI_TAGS_URL = "https://github.com/EhPanda-Team/ehpanda-tag-database/releases/latest/download/zh-Hans.json"
+# nhentai 的标签类型对应标签库里的哪些命名空间，按先后取第一个有的。作者、社团不翻译，不放进来。
+# 这张表和 App/Modules/NHentai/NHTranslations.swift 里的 namespaces 一致，改的时候两边一起改。
+NHENTAI_NAMESPACES = {
+    "tag": ["female", "male", "mixed", "other", "location"],
+    "parody": ["parody"],
+    "character": ["character"],
+    "language": ["language"],
+    "category": ["reclass"],
+}
 
 
 class PrepareError(Exception):
@@ -386,6 +399,52 @@ def prepare_tags(mode: str) -> None:
     say("  已写入  {}".format(relative(output)))
 
 
+def clean_translation(text: str) -> str:
+    """标签库的译名里有时带着 Markdown 的小图标和链接，只留文字。"""
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    return text.strip()
+
+
+def nhentai_tags_from_database() -> dict:
+    request = urllib.request.Request(NHENTAI_TAGS_URL, headers={"User-Agent": "hub-prepare-script"})
+    with urllib.request.urlopen(request, timeout=180) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    namespaces = {item["namespace"]: item["data"] for item in payload.get("data", [])}
+    result = {}
+    for kind, sources in NHENTAI_NAMESPACES.items():
+        table = {}
+        for source in sources:
+            for name, item in namespaces.get(source, {}).items():
+                text = clean_translation(str(item.get("name", "")))
+                if text and name not in table:
+                    table[name] = text
+        result[kind] = table
+    if len(result["tag"]) < 100:
+        raise PrepareError("标签库里的标签太少（{} 条），结构可能变了。".format(len(result["tag"])))
+    return result
+
+
+def prepare_nhentai_tags(mode: str) -> None:
+    say("== nhentai 标签中文译名 ==")
+    output = GENERATED / "nhentai-tags.json"
+    GENERATED.mkdir(exist_ok=True)
+    data = None
+    if mode in ("auto", "release"):
+        try:
+            data = nhentai_tags_from_database()
+            say("  取自 EhPanda 的标签库，" + "、".join("{} {} 条".format(k, len(v)) for k, v in data.items()))
+        except Exception as error:
+            if mode == "release":
+                raise PrepareError("下载 nhentai 的标签译名失败：{}".format(error))
+            warn("下载 nhentai 的标签译名失败（{}），安装包里不带译名，应用会自己联网下载。".format(error))
+    if data is None:
+        data = {kind: {} for kind in NHENTAI_NAMESPACES}
+        say("  使用空的译名数据")
+    output.write_text(json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+    say("  已写入  {}".format(relative(output)))
+
+
 # ---------------------------------------------------------------------------
 # EhPanda 的分类颜色
 # ---------------------------------------------------------------------------
@@ -542,9 +601,11 @@ def main() -> int:
             inject_bridges(arguments.dry_run)
         if arguments.command == "all" and not arguments.dry_run:
             prepare_tags(arguments.tags)
+            prepare_nhentai_tags(arguments.tags)
             build_category_colors()
         if arguments.command == "tags":
             prepare_tags(arguments.mode)
+            prepare_nhentai_tags(arguments.mode)
         if arguments.command == "assets":
             build_category_colors()
         if arguments.command == "resolved":
