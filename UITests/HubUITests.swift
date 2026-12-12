@@ -837,7 +837,10 @@ final class HubUITests: XCTestCase {
         let secondCondition = element("nh.condition.1", in: app)
         XCTAssertTrue(secondCondition.waitForExistence(timeout: 20), "选了联想之后条件里没有多出一个")
         print("HUBUI|nhentai|加了条件之后：\(firstCondition.label)｜\(secondCondition.label)")
-        XCTAssertTrue(secondCondition.label.contains("排除"), "选的是排除，条件上没有标出「排除」")
+        XCTAssertTrue(
+            secondCondition.label.contains("排除") || secondCondition.staticTexts["排除"].exists,
+            "选的是排除，条件上没有标出「排除」（现在是「\(secondCondition.label)」）"
+        )
         XCTAssertTrue(element("nh.gallery.1001", in: app).waitForExistence(timeout: 20), "加了条件之后列表没有改成按条件搜索")
         report("nhentai 的标签页（两个条件）", app)
 

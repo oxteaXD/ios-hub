@@ -392,6 +392,8 @@ struct NHQueryListView: View {
                     .padding(.vertical, 6)
                     .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
                     .accessibilityElement(children: .contain)
+                    // 读屏时整个条件读成一句，比如「排除 测试标签」；里面的 × 还是单独一个按钮。
+                    .accessibilityLabel(Text(condition.negated ? "排除 \(condition.title)" : condition.title))
                     .accessibilityIdentifier("nh.condition.\(index)")
                 }
 
