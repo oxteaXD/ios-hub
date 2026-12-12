@@ -184,6 +184,13 @@ nonisolated struct NHTagSuggestion: Hashable, Identifiable, Sendable {
     /// 作品数。本机按中文找出来的没有。
     var count: Int?
 
+    init(type: String, name: String, translation: String? = nil, count: Int? = nil) {
+        self.type = type
+        self.name = name
+        self.translation = translation
+        self.count = count
+    }
+
     var id: String {
         "\(type):\(name)"
     }

@@ -224,33 +224,8 @@ struct NHSearchView: View {
 
     /// 和网站一样，按搜索框里正在打的那个词联想标签。打的是中文就在本机的译名里找。
     private func loadSuggestions() async {
-        let token = NHSearchToken.current(in: text)
-        let word = token.word
-        guard !word.isEmpty else {
-            suggestions = []
-            return
-        }
-        if NHSearchToken.containsCJK(word) {
-            suggestions = NHTranslations.shared.search(chinese: word, limit: 30)
-                .filter { token.type == nil || $0.type == token.type }
-                .prefix(15)
-                .map { $0 }
-            return
-        }
-        guard word.count >= 2 else {
-            suggestions = []
-            return
-        }
-        do {
-            let tags = try await session.service.searchTags(word, type: token.type, limit: 15)
-            suggestions = tags.map {
-                NHTagSuggestion(type: $0.type, name: $0.name, translation: NHTagText.translated($0), count: $0.count)
-            }
-        } catch {
-            // 联想没要到不提示，照样能搜。
-            if !(error is CancellationError) {
-                suggestions = []
-            }
+        if let loaded = await NHSuggestions.load(for: text) {
+            suggestions = loaded
         }
     }
 
@@ -325,8 +300,37 @@ struct NHHistoryView: View {
 
 // MARK: - 搜索联想
 
+/// 按搜索框里正在打的那个词要联想。搜索页和「添加标签」都用它。
+enum NHSuggestions {
+    /// 打的是中文就在本机的译名里找，否则和网站一样向接口要。页面离开了（请求被取消）返回 nil，别的错误当作没有联想。
+    static func load(for text: String) async -> [NHTagSuggestion]? {
+        let token = NHSearchToken.current(in: text)
+        let word = token.word
+        guard !word.isEmpty else { return [] }
+        if NHSearchToken.containsCJK(word) {
+            return Array(
+                NHTranslations.shared.search(chinese: word, limit: 30)
+                    .filter { token.type == nil || $0.type == token.type }
+                    .prefix(15)
+            )
+        }
+        guard word.count >= 2 else { return [] }
+        do {
+            let tags = try await NHSession.shared.service.searchTags(word, type: token.type, limit: 15)
+            return tags.map {
+                NHTagSuggestion(type: $0.type, name: $0.name, translation: NHTagText.translated($0), count: $0.count)
+            }
+        } catch is CancellationError {
+            return nil
+        } catch {
+            // 联想没要到不提示，照样能搜。
+            return []
+        }
+    }
+}
+
 /// 联想里的一行：中文名（没有就是原名）、英文原名，右边是类型和作品数。
-private struct NHSuggestionRow: View {
+struct NHSuggestionRow: View {
     let suggestion: NHTagSuggestion
 
     var body: some View {

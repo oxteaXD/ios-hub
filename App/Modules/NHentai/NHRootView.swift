@@ -236,31 +236,44 @@ struct NHHomeView: View {
 // MARK: - 搜索结果和标签页
 
 /// 搜索结果，或者某个标签下的作品。右上角可以换排序。
+///
+/// 上面一排是现在的搜索条件：从详情页点标签进来时就是那一个标签。后面的「添加标签」可以再加标签
+/// （包含或者排除），每个条件都能去掉，列表按全部条件一起搜。
 struct NHQueryListView: View {
-    let query: NHQuery
-
+    @State private var conditions: [NHCondition]
     @State private var sort = NHSort.date
     @State private var pager: NHPager<NHGallerySummary>
+    @State private var showsAddCondition = false
 
     init(query: NHQuery) {
-        self.query = query
-        _pager = State(initialValue: NHPager(fetch: Self.fetcher(query, sort: .date)))
+        let initial: [NHCondition]
+        switch query {
+        case .search(let text):
+            initial = [NHCondition(text: text)]
+        case .tag(let tag):
+            initial = [NHCondition(tag: tag, title: NHTagText.translated(tag) ?? tag.name)]
+        }
+        _conditions = State(initialValue: initial)
+        _pager = State(initialValue: NHPager(fetch: Self.fetcher(initial, sort: .date)))
     }
 
-    private static func fetcher(_ query: NHQuery, sort: NHSort) -> @MainActor (Int) async throws -> NHPage<NHGallerySummary> {
+    private static func fetcher(_ conditions: [NHCondition], sort: NHSort) -> @MainActor (Int) async throws -> NHPage<NHGallerySummary> {
         { page in
             let service = NHSession.shared.service
-            switch query {
-            case .search(let text):
-                return try await service.search(text, sort: sort, page: page)
-            case .tag(let tag):
+            // 只有一个标签时走标签的接口；加了别的条件就拼成搜索词，和网站的写法一样。
+            if conditions.count == 1, let tag = conditions[0].tag, !conditions[0].negated {
                 return try await service.tagged(tagID: tag.id, sort: sort, page: page)
             }
+            let query = conditions.map(\.queryText).joined(separator: " ")
+            return try await service.search(query, sort: sort, page: page)
         }
     }
 
     var body: some View {
         NHGalleryList(pager: pager, emptyText: "没有找到作品")
+            .safeAreaInset(edge: .top, spacing: 0) {
+                conditionBar
+            }
             .navigationTitle(navigationTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -282,23 +295,203 @@ struct NHQueryListView: View {
                     await pager.loadMore()
                 }
             }
-            .onChange(of: sort) { _, newSort in
-                Task {
-                    await pager.reload(fetch: Self.fetcher(query, sort: newSort))
-                }
+            .onChange(of: sort) { _, _ in
+                reload()
+            }
+            .onChange(of: conditions) { _, _ in
+                reload()
             }
             .refreshable {
                 await pager.reload()
             }
+            .sheet(isPresented: $showsAddCondition) {
+                NHAddConditionSheet { condition in
+                    if !conditions.contains(where: { $0.queryText == condition.queryText }) {
+                        conditions.append(condition)
+                    }
+                }
+            }
+    }
+
+    private func reload() {
+        let fetch = Self.fetcher(conditions, sort: sort)
+        Task {
+            await pager.reload(fetch: fetch)
+        }
+    }
+
+    // MARK: 条件那一排
+
+    private var conditionBar: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(Array(conditions.enumerated()), id: \.element.id) { index, condition in
+                    HStack(spacing: 6) {
+                        if condition.negated {
+                            Text("排除")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.red)
+                        }
+                        Text(condition.title)
+                            .lineLimit(1)
+                        if conditions.count > 1 {
+                            Button {
+                                withAnimation {
+                                    conditions.removeAll { $0.id == condition.id }
+                                }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(Text("去掉这个条件"))
+                            .accessibilityIdentifier("nh.condition.remove.\(index)")
+                        }
+                    }
+                    .font(.footnote)
+                    .padding(.leading, 10)
+                    .padding(.trailing, conditions.count > 1 ? 6 : 10)
+                    .padding(.vertical, 6)
+                    .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("nh.condition.\(index)")
+                }
+
+                Button {
+                    showsAddCondition = true
+                } label: {
+                    Label("添加标签", systemImage: "plus")
+                        .font(.footnote)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(TintShapeStyle().opacity(0.14), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.tint)
+                .accessibilityIdentifier("nh.condition.add")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+        .scrollIndicators(.hidden)
+        .background(.bar)
     }
 
     private var navigationTitle: String {
-        switch query {
-        case .search(let text):
-            text
-        case .tag(let tag):
-            "\(NHTagNames.typeTitle(tag.type))：\(NHTagText.plain(tag))"
+        if conditions.count == 1 {
+            let condition = conditions[0]
+            if let tag = condition.tag, !condition.negated {
+                return "\(NHTagNames.typeTitle(tag.type))：\(NHTagText.plain(tag))"
+            }
+            return condition.title
         }
+        return "\(conditions.count) 个条件"
+    }
+}
+
+/// 一个搜索条件：一个标签（包含或者排除），或者一段直接写的搜索词。
+nonisolated struct NHCondition: Hashable, Identifiable, Sendable {
+    /// 写进搜索词里的样子，不带前面的减号，比如 `tag:"big breasts"`。
+    var token: String
+    /// 条件那一排上显示的字。
+    var title: String
+    /// 从详情页点进来的那个标签：只有它一个条件时走标签的接口。
+    var tag: NHTag?
+    var negated = false
+
+    var id: String {
+        queryText
+    }
+
+    /// 拼进搜索词里的样子。
+    var queryText: String {
+        negated ? "-" + token : token
+    }
+
+    /// `title` 由调用的地方给（中文译名或者原名）：查译名要在主线程上。
+    init(tag: NHTag, title: String) {
+        token = NHTagSuggestion(type: tag.type, name: tag.name).queryToken
+        self.title = title
+        self.tag = tag
+    }
+
+    init(text: String) {
+        token = text
+        title = text
+    }
+
+    init(suggestion: NHTagSuggestion, negated: Bool) {
+        token = suggestion.queryToken
+        title = suggestion.translation ?? suggestion.name
+        self.negated = negated
+    }
+}
+
+/// 「添加标签」：带联想的搜索框，选「包含」或者「排除」，点一个联想就加进条件。
+/// 也可以不选联想，直接按搜索键，把打的字整个当成一个条件。
+private struct NHAddConditionSheet: View {
+    let onAdd: (NHCondition) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var negated = false
+    @State private var suggestions: [NHTagSuggestion] = []
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Picker("方式", selection: $negated) {
+                        Text("包含").tag(false)
+                        Text("排除").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("nh.add.mode")
+                } footer: {
+                    Text("打英文或中文都会联想；不选联想直接按搜索键，打的字整个当成一个条件。")
+                }
+
+                Section {
+                    ForEach(suggestions) { suggestion in
+                        Button {
+                            add(NHCondition(suggestion: suggestion, negated: negated))
+                        } label: {
+                            NHSuggestionRow(suggestion: suggestion)
+                        }
+                        .accessibilityIdentifier("nh.add.suggestion.\(suggestion.id)")
+                    }
+                }
+            }
+            .navigationTitle("添加标签")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "标签名，中文或英文")
+            .onSubmit(of: .search) {
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                var condition = NHCondition(text: trimmed)
+                condition.negated = negated
+                add(condition)
+            }
+            .task(id: text) {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+                if let loaded = await NHSuggestions.load(for: text) {
+                    suggestions = loaded
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") {
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+
+    private func add(_ condition: NHCondition) {
+        onAdd(condition)
+        dismiss()
     }
 }
 

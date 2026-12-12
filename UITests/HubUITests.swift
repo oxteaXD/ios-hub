@@ -680,7 +680,7 @@ final class HubUITests: XCTestCase {
     /// nhentai 的界面，接口换成一份假数据，走一遍：
     /// 首页出来最新的 → 「热门」的「查看全部」进热门页面、换时间范围 → 设置里用 API Key 登录（不对的有提示）→ 首页滑到底自动取第二页 → 进详情、加收藏
     /// → 上下滚动读到结尾、右滑回详情并记住看到哪里 → 换成左右翻页、往左翻一页、从中间往右翻回去、
-    /// 从屏幕最左边右滑回详情 → 点标签进标签页 → 收藏夹里有刚收藏的
+    /// 从屏幕最左边右滑回详情 → 点标签进标签页、再加一个排除的标签、去掉它 → 收藏夹里有刚收藏的
     /// → 搜索框里打英文、打中文都有联想，选联想填进搜索框再搜 → 浏览历史。
     /// 假数据里没有任何真实内容，所以界面上的文字可以照常记录。
     @MainActor
@@ -811,8 +811,37 @@ final class HubUITests: XCTestCase {
             tagSwipes += 1
         }
         tag.tap()
-        XCTAssertTrue(element("nh.gallery.2001", in: app).waitForExistence(timeout: 20), "点标签之后没有出现这个标签下的作品")
+        let taggedFirst = element("nh.gallery.2001", in: app)
+        XCTAssertTrue(taggedFirst.waitForExistence(timeout: 20), "点标签之后没有出现这个标签下的作品")
+        let firstCondition = element("nh.condition.0", in: app)
+        XCTAssertTrue(firstCondition.waitForExistence(timeout: 10), "标签页上面没有显示当前的条件")
+        XCTAssertFalse(element("nh.condition.remove.0", in: app).exists, "只有一个条件时不应该能去掉它")
         report("nhentai 的标签页", app)
+
+        // 在标签页上再加一个「排除」的标签：列表改成按两个条件一起搜。
+        element("nh.condition.add", in: app).tap()
+        let exclude = app.buttons["排除"]
+        XCTAssertTrue(exclude.waitForExistence(timeout: 10), "「添加标签」里没有「排除」")
+        exclude.tap()
+        let addField = app.searchFields.firstMatch
+        XCTAssertTrue(addField.waitForExistence(timeout: 10), "「添加标签」里没有搜索框")
+        addField.tap()
+        addField.typeText("pro")
+        let extra = element("nh.add.suggestion.tag:probe extra", in: app)
+        XCTAssertTrue(extra.waitForExistence(timeout: 20), "「添加标签」里打字之后没有出现联想")
+        report("nhentai 的添加标签", app)
+        extra.tap()
+        let secondCondition = element("nh.condition.1", in: app)
+        XCTAssertTrue(secondCondition.waitForExistence(timeout: 20), "选了联想之后条件里没有多出一个")
+        print("HUBUI|nhentai|加了条件之后：\(firstCondition.label)｜\(secondCondition.label)")
+        XCTAssertTrue(secondCondition.label.contains("排除"), "选的是排除，条件上没有标出「排除」")
+        XCTAssertTrue(element("nh.gallery.1001", in: app).waitForExistence(timeout: 20), "加了条件之后列表没有改成按条件搜索")
+        report("nhentai 的标签页（两个条件）", app)
+
+        // 去掉加的那个条件，回到只按标签。
+        element("nh.condition.remove.1", in: app).tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !secondCondition.exists }, "点 × 之后条件没有去掉")
+        XCTAssertTrue(taggedFirst.waitForExistence(timeout: 20), "去掉条件之后列表没有回到这个标签下的作品")
 
         // 收藏夹里有刚收藏的那一本。
         tabButton("收藏", in: app).tap()

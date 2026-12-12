@@ -154,7 +154,8 @@ final class NHMockService: NHService {
 
     func searchTags(_ prefix: String, type: String?, limit: Int) async throws -> [NHTag] {
         try await delay()
-        let all = [Self.plainTag, Self.artistTag, Self.categoryTag, Self.languageTag]
+        let extra = NHTag(id: 9202, type: "tag", name: "probe extra", slug: "probe-extra", count: 7)
+        let all = [Self.plainTag, extra, Self.artistTag, Self.categoryTag, Self.languageTag]
         return all.filter { $0.name.lowercased().hasPrefix(prefix.lowercased()) && (type == nil || $0.type == type) }
     }
 
