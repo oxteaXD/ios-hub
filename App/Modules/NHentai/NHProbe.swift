@@ -20,6 +20,8 @@ enum NHProbe {
             NHFavoritesModel.shared.reset()
             NHPopularModel.shared.enterProbeMode()
             NHFavoriteMarks.shared.enterProbeMode()
+            NHSubscriptions.shared.enterProbeMode()
+            NHSubscriptionFeed.shared.enterProbeMode()
             // 一份假的小译名表：标签「probe tag」译成「测试标签」，不联网更新。
             NHTranslations.shared.enterProbeMode(tables: ["tag": ["probe tag": "测试标签"]])
         }
@@ -53,6 +55,7 @@ final class NHMockService: NHService {
     static let languageTag = NHTag(id: 9002, type: "language", name: "chinese", slug: "chinese", count: 100)
     static let artistTag = NHTag(id: 9101, type: "artist", name: "测试作者", slug: "probe-artist", count: 12)
     static let plainTag = NHTag(id: 9201, type: "tag", name: "probe tag", slug: "probe-tag", count: 34)
+    static let groupTag = NHTag(id: 9301, type: "group", name: "测试社团", slug: "probe-group", count: 10)
 
     private var favorites: [Int] = []
 
@@ -65,7 +68,7 @@ final class NHMockService: NHService {
             id: id, mediaId: "probe-\(id)", englishTitle: "测试作品 \(id)", japaneseTitle: "テスト作品 \(id)",
             thumbnail: "", thumbnailWidth: 250, thumbnailHeight: 350,
             numPages: galleryPages, numFavorites: 100 + id,
-            tagIds: [categoryTag.id, languageTag.id, artistTag.id, plainTag.id]
+            tagIds: [categoryTag.id, languageTag.id, artistTag.id, groupTag.id, plainTag.id]
         )
     }
 
@@ -99,7 +102,18 @@ final class NHMockService: NHService {
 
     func tagged(tagID: Int, sort: NHSort, page: Int) async throws -> NHPage<NHGallerySummary> {
         try await delay()
-        return Self.page(Self.range(page: page, offset: 2000), number: page)
+        switch tagID {
+        case Self.artistTag.id:
+            // 订阅合并用：作者的作品是 3000、2998、2996……一共 3 页，从新到旧。
+            let ids = (0..<Self.perPage).map { 3000 - 2 * ((page - 1) * Self.perPage + $0) }
+            return NHPage(result: ids.map { Self.summary($0) }, numPages: Self.pageCount, perPage: Self.perPage)
+        case Self.groupTag.id:
+            // 社团只有 1 页 10 本：2999、2997……2981，和作者的作品交错。
+            let ids = page == 1 ? (0..<10).map { 2999 - 2 * $0 } : []
+            return NHPage(result: ids.map { Self.summary($0) }, numPages: 1, perPage: Self.perPage)
+        default:
+            return Self.page(Self.range(page: page, offset: 2000), number: page)
+        }
     }
 
     func random() async throws -> Int {
@@ -127,7 +141,7 @@ final class NHMockService: NHService {
             cover: NHImageInfo(path: "", width: 250, height: 350),
             thumbnail: NHImageInfo(path: "", width: 250, height: 350),
             scanlator: nil, uploadDate: 1_700_000_000,
-            tags: [Self.categoryTag, Self.languageTag, Self.artistTag, Self.plainTag],
+            tags: [Self.categoryTag, Self.languageTag, Self.artistTag, Self.groupTag, Self.plainTag],
             numPages: Self.galleryPages, numFavorites: 100 + id + (favorites.contains(id) ? 1 : 0),
             pages: pages, comments: comments, commentCount: 5,
             related: [Self.summary(901), Self.summary(902)],

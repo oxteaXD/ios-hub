@@ -846,6 +846,76 @@ final class HubUITests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 10) { !secondCondition.exists }, "点 × 之后条件没有去掉")
         XCTAssertTrue(taggedFirst.waitForExistence(timeout: 20), "去掉条件之后列表没有回到这个标签下的作品")
 
+        // 订阅：普通标签不能订阅，作者、社团可以。
+        let subscribe = element("nh.list.subscribe", in: app)
+        XCTAssertFalse(subscribe.exists, "普通标签的标签页上不应该有订阅按钮")
+        edgeSwipeBack(in: app)
+        XCTAssertTrue(title.waitForExistence(timeout: 20), "从标签页右滑没有回到详情页")
+        // 长按作者的标签，菜单里订阅。
+        let artistTag = element("nh.tag.9101", in: app)
+        var artistSwipes = 0
+        while !(artistTag.exists && artistTag.isHittable), artistSwipes < 6 {
+            app.swipeDown()
+            artistSwipes += 1
+        }
+        artistTag.press(forDuration: 1.2)
+        let subscribeArtist = app.buttons["订阅这个作者"]
+        XCTAssertTrue(subscribeArtist.waitForExistence(timeout: 10), "长按作者的标签，菜单里没有「订阅这个作者」")
+        report("nhentai 长按作者标签的菜单", app)
+        subscribeArtist.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { artistTag.label.contains("已订阅") }, "订阅之后作者的标签上没有标出已订阅（现在是「\(artistTag.label)」）")
+        // 社团的标签页右上角点铃铛订阅。
+        let groupTag = element("nh.tag.9301", in: app)
+        XCTAssertTrue(groupTag.waitForExistence(timeout: 10), "详情页里没有社团的标签")
+        groupTag.tap()
+        XCTAssertTrue(subscribe.waitForExistence(timeout: 20), "社团的标签页右上角没有订阅按钮")
+        XCTAssertEqual(subscribe.label, "订阅")
+        subscribe.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { subscribe.label == "已订阅" }, "点订阅之后按钮没有变成已订阅（现在是「\(subscribe.label)」）")
+        edgeSwipeBack(in: app)
+        XCTAssertTrue(title.waitForExistence(timeout: 20), "从社团的标签页右滑没有回到详情页")
+        // 作者的标签页：刚才长按订阅过，按钮是已订阅。
+        artistTag.tap()
+        XCTAssertTrue(waitUntil(timeout: 20) { subscribe.exists && subscribe.label == "已订阅" }, "长按订阅过的作者，标签页上的按钮不是已订阅")
+        edgeSwipeBack(in: app)
+        XCTAssertTrue(title.waitForExistence(timeout: 20), "从作者的标签页右滑没有回到详情页")
+        edgeSwipeBack(in: app)
+
+        // 首页切到「订阅」：作者（3000、2998……）和社团（2999、2997……）的作品从新到旧排在一起。
+        let feedSwitch = element("nh.home.feed", in: app)
+        XCTAssertTrue(feedSwitch.waitForExistence(timeout: 20), "从详情页右滑没有回到首页，或者首页顶上没有「最新／订阅」")
+        let feedSegment = feedSwitch.buttons["订阅"].exists ? feedSwitch.buttons["订阅"] : app.buttons["订阅"]
+        feedSegment.tap()
+        let feedFirst = element("nh.gallery.3000", in: app)
+        let feedGroup = element("nh.gallery.2999", in: app)
+        let feedThird = element("nh.gallery.2998", in: app)
+        XCTAssertTrue(feedFirst.waitForExistence(timeout: 20), "首页切到订阅之后没有出现订阅作者的作品")
+        XCTAssertTrue(feedGroup.waitForExistence(timeout: 10), "订阅里没有社团的作品")
+        XCTAssertTrue(feedThird.waitForExistence(timeout: 10), "订阅里没有作者的第二本")
+        XCTAssertTrue(
+            feedFirst.frame.minY < feedGroup.frame.minY && feedGroup.frame.minY < feedThird.frame.minY,
+            "订阅里作者和社团的作品没有按从新到旧排在一起"
+        )
+        report("nhentai 的订阅", app)
+        // 订阅管理：往左滑取消订阅社团，回来之后订阅里就没有社团的作品了。
+        element("nh.feed.manage", in: app).tap()
+        let groupRow = element("nh.subscription.9301", in: app)
+        XCTAssertTrue(groupRow.waitForExistence(timeout: 20), "订阅管理里没有刚订阅的社团")
+        XCTAssertTrue(element("nh.subscription.9101", in: app).exists, "订阅管理里没有刚订阅的作者")
+        report("nhentai 的订阅管理", app)
+        groupRow.swipeLeft()
+        let unsubscribe = app.buttons["取消订阅"]
+        XCTAssertTrue(unsubscribe.waitForExistence(timeout: 10), "订阅管理里往左滑没有「取消订阅」")
+        unsubscribe.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !groupRow.exists }, "取消订阅之后社团还在订阅管理里")
+        edgeSwipeBack(in: app)
+        XCTAssertTrue(feedFirst.waitForExistence(timeout: 20), "从订阅管理右滑没有回到订阅")
+        XCTAssertTrue(waitUntil(timeout: 20) { !feedGroup.exists && feedThird.exists }, "取消订阅社团之后，订阅里还有社团的作品")
+        let latestSegment = feedSwitch.buttons["最新"].exists ? feedSwitch.buttons["最新"] : app.buttons["最新"]
+        latestSegment.tap()
+        XCTAssertTrue(firstGallery.waitForExistence(timeout: 20), "首页切回最新之后没有出现最新的作品")
+        print("HUBUI|nhentai|订阅：长按作者、标签页铃铛都能订阅，订阅里按从新到旧合在一起，取消订阅之后去掉了")
+
         // 收藏夹里有刚收藏的那一本。收藏夹里全是收藏的，不挂书签。
         tabButton("收藏", in: app).tap()
         let favoriteRow = element("nh.gallery.26", in: app)

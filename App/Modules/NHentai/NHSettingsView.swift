@@ -55,6 +55,14 @@ struct NHSettingsView: View {
             }
 
             Section {
+                NavigationLink(value: NHRoute.subscriptions) {
+                    LabeledContent {
+                        Text("\(NHSubscriptions.shared.tags.count)")
+                    } label: {
+                        Label("订阅的作者", systemImage: "bell")
+                    }
+                }
+                .accessibilityIdentifier("nh.settings.subscriptions")
                 NavigationLink(value: NHRoute.history) {
                     Label("浏览历史", systemImage: "clock.arrow.circlepath")
                 }

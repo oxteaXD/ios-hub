@@ -34,6 +34,8 @@ nonisolated enum NHRoute: Hashable, Sendable {
     case comments(galleryID: Int, title: String)
     case history
     case popular
+    /// 订阅了哪些作者、社团。
+    case subscriptions
 }
 
 /// 打开阅读页时要知道的东西。各页的地址和尺寸在详情里就有了，阅读页不用再取。

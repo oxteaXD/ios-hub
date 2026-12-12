@@ -337,8 +337,19 @@ struct NHDetailView: View {
     }
 
     private func tagChip(_ tag: NHTag) -> some View {
-        NavigationLink(value: NHRoute.list(.tag(tag))) {
-            NHTagLabel(tag: tag, showsCount: true)
+        let subscriptions = NHSubscriptions.shared
+        let subscribed = subscriptions.contains(tag.id)
+        return NavigationLink(value: NHRoute.list(.tag(tag))) {
+            HStack(spacing: 4) {
+                // 订阅了的作者、社团前面加一个黄色小铃铛，和 EhPanda 的「我的标签」一样。
+                if subscribed {
+                    Image(systemName: "bell.fill")
+                        .font(.caption2)
+                        .foregroundStyle(Color.nhFavoriteYellow)
+                        .accessibilityLabel(Text("已订阅"))
+                }
+                NHTagLabel(tag: tag, showsCount: true)
+            }
             .font(.footnote)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
@@ -346,6 +357,18 @@ struct NHDetailView: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
+            if NHSubscriptions.canSubscribe(tag) {
+                let noun = NHTagNames.subscriptionNoun(tag.type)
+                Button {
+                    subscriptions.toggle(tag)
+                } label: {
+                    if subscribed {
+                        Label("取消订阅这个\(noun)", systemImage: "bell.slash")
+                    } else {
+                        Label("订阅这个\(noun)", systemImage: "bell")
+                    }
+                }
+            }
             Button {
                 UIPasteboard.general.string = tag.name
             } label: {

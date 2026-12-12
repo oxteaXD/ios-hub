@@ -64,6 +64,8 @@ extension View {
                 NHHistoryView()
             case .popular:
                 NHPopularView()
+            case .subscriptions:
+                NHSubscriptionsView()
             }
         }
     }
@@ -71,10 +73,18 @@ extension View {
 
 // MARK: - 首页
 
+/// 首页上面切换的两栏：最新上传的，和订阅的作者、社团的作品。
+nonisolated enum NHHomeFeed: Hashable, Sendable {
+    case latest
+    case subscriptions
+}
+
 /// 首页的数据：热门和最新。放在这里而不是页面上，切到别的应用再回来不用重新取（热门一分钟只让取几次）。
 @Observable
 final class NHHomeModel {
     static let shared = NHHomeModel()
+
+    var feed = NHHomeFeed.latest
 
     private(set) var popular: [NHGallerySummary] = []
     private(set) var popularError: String?
@@ -101,30 +111,39 @@ final class NHHomeModel {
     func enterProbeMode() {
         popular = []
         popularError = nil
+        feed = .latest
     }
     #endif
 }
 
-/// 首页：上面一排热门，下面是最新上传的，滑到底自动取下一页。
+/// 首页：顶上切换「最新」「订阅」。「最新」是上面一排热门、下面最新上传的，滑到底自动取下一页；
+/// 「订阅」是订阅的作者、社团的作品合在一起（见 `NHSubscriptionFeedView`）。
 struct NHHomeView: View {
-    private let model = NHHomeModel.shared
+    @Bindable private var model = NHHomeModel.shared
     @State private var isOpeningRandom = false
     @State private var randomError: String?
 
     var body: some View {
-        NHGalleryList(pager: model.latest) {
-            Section {
-                popularStrip
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
-
-                HubSectionTitle("最新")
-                    .padding(.top, 6)
-                    .listRowSeparator(.hidden)
+        Group {
+            switch model.feed {
+            case .latest:
+                latestList
+            case .subscriptions:
+                NHSubscriptionFeedView()
             }
         }
         .navigationTitle("nhentai")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("首页内容", selection: $model.feed) {
+                    Text("最新").tag(NHHomeFeed.latest)
+                    Text("订阅").tag(NHHomeFeed.subscriptions)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 150)
+                .accessibilityIdentifier("nh.home.feed")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink(value: NHRoute.history) {
                     Label("浏览历史", systemImage: "clock.arrow.circlepath")
@@ -141,6 +160,28 @@ struct NHHomeView: View {
                 .accessibilityIdentifier("nh.home.random")
             }
         }
+        .alert("没有成功", isPresented: Binding(
+            get: { randomError != nil },
+            set: { if !$0 { randomError = nil } }
+        )) {
+            Button("好") {}
+        } message: {
+            Text(randomError ?? "")
+        }
+    }
+
+    private var latestList: some View {
+        NHGalleryList(pager: model.latest) {
+            Section {
+                popularStrip
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+
+                HubSectionTitle("最新")
+                    .padding(.top, 6)
+                    .listRowSeparator(.hidden)
+            }
+        }
         .task {
             if model.popular.isEmpty {
                 await model.loadPopular()
@@ -151,14 +192,6 @@ struct NHHomeView: View {
         }
         .refreshable {
             await model.refresh()
-        }
-        .alert("没有成功", isPresented: Binding(
-            get: { randomError != nil },
-            set: { if !$0 { randomError = nil } }
-        )) {
-            Button("好") {}
-        } message: {
-            Text(randomError ?? "")
         }
     }
 
@@ -289,6 +322,11 @@ struct NHQueryListView: View {
                     }
                     .accessibilityIdentifier("nh.list.sort")
                 }
+                if let tag = subscribableTag {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        NHSubscribeButton(tag: tag)
+                    }
+                }
             }
             .task {
                 if !pager.hasLoaded {
@@ -375,6 +413,13 @@ struct NHQueryListView: View {
         }
         .scrollIndicators(.hidden)
         .background(.bar)
+    }
+
+    /// 只按一个作者、社团看的时候，右上角可以订阅它。
+    private var subscribableTag: NHTag? {
+        guard conditions.count == 1, let tag = conditions[0].tag, !conditions[0].negated,
+              NHSubscriptions.canSubscribe(tag) else { return nil }
+        return tag
     }
 
     private var navigationTitle: String {
