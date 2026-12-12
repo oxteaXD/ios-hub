@@ -939,12 +939,30 @@ final class HubUITests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 20) { suggestion.exists && (field.value as? String) == "测试" }, "搜索框里打中文之后没有出现联想")
         report("nhentai 的搜索联想", app)
         suggestion.tap()
+        // 点联想：有的系统版本只把词填进搜索框，有的直接按补全后的词搜索、进到结果页（那里没有搜索框）。两种都算对。
+        let searchResult = element("nh.gallery.1001", in: app)
+        var searchedByTap = false
         XCTAssertTrue(
-            waitUntil(timeout: 10) { (field.value as? String)?.contains(#"tag:"probe tag""#) == true },
-            "选了联想之后搜索框里不是 tag:\"probe tag\"（现在是「\(field.value as? String ?? "")」）"
+            waitUntil(timeout: 15) {
+                if searchResult.exists {
+                    searchedByTap = true
+                    return true
+                }
+                return field.exists && (field.value as? String)?.contains(#"tag:"probe tag""#) == true
+            },
+            "选了联想之后，搜索框里不是 tag:\"probe tag\"，也没有直接出现搜索结果"
         )
-        field.typeText("\n")
-        XCTAssertTrue(element("nh.gallery.1001", in: app).waitForExistence(timeout: 20), "搜索之后没有出现结果")
+        if searchedByTap {
+            let condition = element("nh.condition.0", in: app)
+            XCTAssertTrue(
+                condition.waitForExistence(timeout: 10) && condition.label.contains("probe tag"),
+                "点联想直接搜索了，但搜的不是 tag:\"probe tag\"（条件是「\(condition.label)」）"
+            )
+        } else {
+            field.typeText("\n")
+        }
+        print("HUBUI|nhentai|点联想之后：\(searchedByTap ? "直接按补全后的词搜索了" : "词填进了搜索框，按搜索键搜索")")
+        XCTAssertTrue(searchResult.waitForExistence(timeout: 20), "搜索之后没有出现结果")
         report("nhentai 的搜索结果", app)
 
         // 浏览历史。
