@@ -19,6 +19,8 @@ struct NHReaderView: View {
     @State private var isDraggingSlider = false
     /// 进来之后有没有跳到过开始的那一张。跳之前不记进度，免得把上次的位置冲掉。
     @State private var hasRestoredPosition = false
+    /// 往后预取的那几张（见 `prefetch`）。
+    @State private var prefetch = NHReaderPrefetch()
 
     private let servers = NHServers.shared
 
@@ -81,9 +83,14 @@ struct NHReaderView: View {
                 sliderValue = Double(currentIndex)
             }
             saveProgress()
+            prefetch.ahead(of: currentIndex, urls: url(at:), count: pages.count)
+        }
+        .onAppear {
+            prefetch.ahead(of: target.startIndex, urls: url(at:), count: pages.count)
         }
         .onDisappear {
             saveProgress()
+            prefetch.stop()
         }
     }
 
@@ -230,6 +237,8 @@ private struct NHReaderPage: View {
                     .downloader(NHImages.downloader)
                     .targetCache(NHImages.cache)
                     .requestModifier(NHImages.modifier)
+                    // 在后台解码，大图出来的那一下不卡滑动。
+                    .backgroundDecode()
                     .retry(maxCount: 2, interval: .seconds(1))
                     .fade(duration: 0.15)
                     .resizable()
@@ -252,5 +261,40 @@ private struct NHReaderPage: View {
                     .font(.title.monospacedDigit())
                     .foregroundStyle(.tertiary)
             }
+    }
+}
+
+/// 阅读页的预取：看到第几张，就把后面几张先下载进缓存，翻到时直接显示。
+///
+/// 以前只有露出来的那几张才开始下载，翻得快时每一张都要等。现在往后提前取 `ahead` 张，
+/// 同时最多下 3 张；跳页之后从新的位置接着取，已经要过的不再要。
+final class NHReaderPrefetch {
+    static let ahead = 6
+
+    private var requested = Set<Int>()
+    private var running: [ImagePrefetcher] = []
+
+    func ahead(of index: Int, urls: (Int) -> URL?, count: Int) {
+        guard count > 0 else { return }
+        let upper = min(index + Self.ahead, count - 1)
+        guard index + 1 <= upper else { return }
+        let wanted = (index + 1...upper).filter { !requested.contains($0) }
+        guard !wanted.isEmpty else { return }
+        requested.formUnion(wanted)
+        let list = wanted.compactMap(urls)
+        guard !list.isEmpty else { return }
+        // 只留最近几批的引用（跳页时用来停掉）；更早的那些多半已经取完了。
+        if running.count > 8 {
+            running.removeFirst(running.count - 8)
+        }
+        let prefetcher = ImagePrefetcher(urls: list, options: NHImages.prefetchOptions)
+        prefetcher.maxConcurrentDownloads = 3
+        prefetcher.start()
+        running.append(prefetcher)
+    }
+
+    func stop() {
+        running.forEach { $0.stop() }
+        running = []
     }
 }

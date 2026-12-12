@@ -23,6 +23,18 @@ enum NHImages {
         return cache
     }()
 
+    /// 预取用的设置：和阅读页里显示图片用的是同一个下载器、同一个缓存，取回来的图显示时直接从缓存里拿。
+    static let prefetchOptions: KingfisherOptionsInfo = [
+        .downloader(downloader),
+        .targetCache(cache),
+        .requestModifier(AnyModifier { request in
+            var request = request
+            request.setValue(NHAPI.userAgent, forHTTPHeaderField: "User-Agent")
+            return request
+        }),
+        .backgroundDecode,
+    ]
+
     /// 请求图片时带上和接口一样的 User-Agent。
     static let modifier: @Sendable (inout URLRequest) -> Void = { request in
         request.setValue(NHAPI.userAgent, forHTTPHeaderField: "User-Agent")
