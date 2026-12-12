@@ -553,7 +553,7 @@ private struct NHFavoriteRibbonModifier: ViewModifier {
 }
 
 /// 书签本体：一条竖着的丝带，下端剪出一个燕尾。和 EhPanda 那边（bridges/ehpanda/AppComponents/HubFavoriteRibbon.swift）一样。
-private struct NHRibbonShape: Shape {
+nonisolated private struct NHRibbonShape: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))

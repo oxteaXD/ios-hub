@@ -126,7 +126,7 @@ final class NHSubscriptionMerger {
             guard sources.contains(where: { !$0.buffer.isEmpty }) else { break }
 
             // 还有下一页的标签里，缓冲最旧的那一本；比它新（或者就是它）的都能排出去。
-            let threshold = sources.filter(\.hasMorePages).compactMap { $0.buffer.last?.id }.max() ?? Int.min
+            let threshold = sources.filter { $0.hasMorePages }.compactMap { $0.buffer.last?.id }.max() ?? Int.min
             while output.count < Self.pageSize {
                 guard let index = sources.indices
                     .filter({ !sources[$0].buffer.isEmpty })
@@ -183,11 +183,15 @@ final class NHSubscriptionFeed {
     /// 上次排列表时订阅的是哪些：订阅变了就从头排。
     private(set) var loadedKey: [Int]?
 
-    let pager = NHPager<NHGallerySummary> { page in
-        try await NHSubscriptionFeed.shared.fetch(page: page)
+    let pager: NHPager<NHGallerySummary>
+
+    private init() {
+        pager = NHPager<NHGallerySummary> { page in
+            try await NHSubscriptionFeed.shared.fetch(page: page)
+        }
     }
 
-    private func fetch(page: Int) async throws -> NHPage<NHGallerySummary> {
+    fileprivate func fetch(page: Int) async throws -> NHPage<NHGallerySummary> {
         let tags = NHSubscriptions.shared.tags
         let key = tags.map(\.id).sorted()
         if page == 1 {
@@ -245,7 +249,8 @@ struct NHSubscriptionFeedView: View {
                 }
             }
             .task(id: subscriptions.key) {
-                if feed.loadedKey != subscriptions.key || !feed.pager.hasLoaded {
+                let hasLoaded: Bool = feed.pager.hasLoaded
+                if feed.loadedKey != subscriptions.key || !hasLoaded {
                     await feed.reload()
                 }
             }
