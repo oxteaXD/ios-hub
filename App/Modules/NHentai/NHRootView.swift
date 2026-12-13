@@ -198,18 +198,18 @@ struct NHHomeView: View {
     @ViewBuilder
     private var popularStrip: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack {
                 HubSectionTitle("热门")
+                // 最右边一个箭头，点进热门页面。点的范围放大到一指宽。
                 NavigationLink(value: NHRoute.popular) {
-                    HStack(spacing: 2) {
-                        Text("查看全部")
-                        Image(systemName: "chevron.right")
-                            .imageScale(.small)
-                    }
-                    .font(.subheadline)
-                    .fixedSize()
+                    Image(systemName: "chevron.right")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 36, alignment: .trailing)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel(Text("查看全部热门"))
                 .accessibilityIdentifier("nh.home.popularAll")
             }
             .padding(.horizontal, 20)
@@ -303,10 +303,12 @@ struct NHQueryListView: View {
     }
 
     var body: some View {
-        NHGalleryList(pager: pager, emptyText: "没有找到作品")
-            .safeAreaInset(edge: .top, spacing: 0) {
-                conditionBar
+        NHGalleryList(pager: pager, emptyText: "没有找到作品") {
+            Section {
+                conditionRow
+                    .listRowSeparator(.hidden)
             }
+        }
             .navigationTitle(navigationTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -360,61 +362,60 @@ struct NHQueryListView: View {
 
     // MARK: 条件那一排
 
-    private var conditionBar: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(Array(conditions.enumerated()), id: \.element.id) { index, condition in
-                    HStack(spacing: 6) {
-                        if condition.negated {
-                            Text("排除")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.red)
-                        }
-                        Text(condition.title)
-                            .lineLimit(1)
-                        if conditions.count > 1 {
-                            Button {
-                                withAnimation {
-                                    conditions.removeAll { $0.id == condition.id }
-                                }
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(Text("去掉这个条件"))
-                            .accessibilityIdentifier("nh.condition.remove.\(index)")
-                        }
+    /// 列表最上面一行：现在的搜索条件，每个带 ×（只剩一个时不能去掉），最后是「添加标签」。条件多了自动换行。
+    ///
+    /// 以前是放在导航栏下面的一条（`safeAreaInset`），iOS 27 上那一条只剩灰底、里面的东西看不见，所以挪进列表里。
+    private var conditionRow: some View {
+        FlowLayout(spacing: 8) {
+            ForEach(Array(conditions.enumerated()), id: \.element.id) { index, condition in
+                HStack(spacing: 6) {
+                    if condition.negated {
+                        Text("排除")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.red)
                     }
-                    .font(.footnote)
-                    .padding(.leading, 10)
-                    .padding(.trailing, conditions.count > 1 ? 6 : 10)
-                    .padding(.vertical, 6)
-                    .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
-                    .accessibilityElement(children: .contain)
-                    // 读屏时整个条件读成一句，比如「排除 测试标签」；里面的 × 还是单独一个按钮。
-                    .accessibilityLabel(Text(condition.negated ? "排除 \(condition.title)" : condition.title))
-                    .accessibilityIdentifier("nh.condition.\(index)")
+                    Text(condition.title)
+                        .lineLimit(1)
+                    if conditions.count > 1 {
+                        Button {
+                            withAnimation {
+                                conditions.removeAll { $0.id == condition.id }
+                            }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(Text("去掉这个条件"))
+                        .accessibilityIdentifier("nh.condition.remove.\(index)")
+                    }
                 }
-
-                Button {
-                    showsAddCondition = true
-                } label: {
-                    Label("添加标签", systemImage: "plus")
-                        .font(.footnote)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(TintShapeStyle().opacity(0.14), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.tint)
-                .accessibilityIdentifier("nh.condition.add")
+                .font(.subheadline)
+                .padding(.leading, 12)
+                .padding(.trailing, conditions.count > 1 ? 8 : 12)
+                .padding(.vertical, 7)
+                .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+                .accessibilityElement(children: .contain)
+                // 读屏时整个条件读成一句，比如「排除 测试标签」；里面的 × 还是单独一个按钮。
+                .accessibilityLabel(Text(condition.negated ? "排除 \(condition.title)" : condition.title))
+                .accessibilityIdentifier("nh.condition.\(index)")
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+
+            Button {
+                showsAddCondition = true
+            } label: {
+                Label("添加标签", systemImage: "plus")
+                    .font(.subheadline)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(TintShapeStyle().opacity(0.14), in: Capsule())
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.tint)
+            .accessibilityIdentifier("nh.condition.add")
         }
-        .scrollIndicators(.hidden)
-        .background(.bar)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 4)
     }
 
     /// 只按一个作者、社团看的时候，右上角可以订阅它。
@@ -584,20 +585,21 @@ struct NHPopularView: View {
     var body: some View {
         let pager = model.pager(for: model.range)
         NHGalleryList(pager: pager, emptyText: "没有热门作品", showsRank: true)
-            .safeAreaInset(edge: .top) {
-                Picker("时间范围", selection: $model.range) {
-                    ForEach(NHPopularModel.ranges, id: \.self) { range in
-                        Text(Self.shortTitle(range)).tag(range)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(.bar)
-                .accessibilityIdentifier("nh.popular.range")
-            }
             .navigationTitle("热门")
             .navigationBarTitleDisplayMode(.inline)
+            // 时间范围放在导航栏正中。以前放在导航栏下面的一条（safeAreaInset），iOS 27 上那一条里的东西看不见。
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Picker("时间范围", selection: $model.range) {
+                        ForEach(NHPopularModel.ranges, id: \.self) { range in
+                            Text(Self.shortTitle(range)).tag(range)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 220)
+                    .accessibilityIdentifier("nh.popular.range")
+                }
+            }
             .task(id: model.range) {
                 if !pager.hasLoaded {
                     await pager.loadMore()

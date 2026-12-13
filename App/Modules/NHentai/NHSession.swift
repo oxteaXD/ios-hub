@@ -55,7 +55,7 @@ nonisolated enum NHReadingMode: String, CaseIterable, Hashable, Sendable {
     var title: String {
         switch self {
         case .vertical: "上下滚动"
-        case .horizontal: "左右翻页"
+        case .horizontal: "从右往左翻页"
         }
     }
 }

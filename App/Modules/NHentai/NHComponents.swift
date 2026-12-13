@@ -535,7 +535,7 @@ private struct NHFavoriteRibbonModifier: ViewModifier {
             .overlay(alignment: .topTrailing) {
                 if isFavorited {
                     NHRibbonShape()
-                        .fill(Color.nhFavoriteYellow)
+                        .fill(Color.nhFavoriteRed)
                         .frame(width: width, height: (width * 1.9).rounded())
                         // 封面什么颜色都有，垫一点阴影，浅色的封面上也分得出丝带的边。
                         .shadow(color: .black.opacity(0.28), radius: 1.5, x: 0, y: 1)
@@ -567,8 +567,11 @@ nonisolated private struct NHRibbonShape: Shape {
 }
 
 extension Color {
-    /// 收藏书签的黄色，和 EhPanda 里的一样：浅色界面 #F5B300，深色界面 #FFD60A。
-    static let nhFavoriteYellow = Color(uiColor: UIColor { traits in
+    /// 收藏书签的红色：nhentai 自己的主色 #ED2553。
+    static let nhFavoriteRed = NHModule.accent
+
+    /// 订阅了的作者、社团前面那个小铃铛的黄色，和 EhPanda 里的一样：浅色界面 #F5B300，深色界面 #FFD60A。
+    static let nhSubscribedYellow = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 1.0, green: 0.84, blue: 0.04, alpha: 1)
             : UIColor(red: 0.96, green: 0.70, blue: 0.0, alpha: 1)

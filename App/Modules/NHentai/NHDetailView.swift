@@ -345,7 +345,7 @@ struct NHDetailView: View {
                 if subscribed {
                     Image(systemName: "bell.fill")
                         .font(.caption2)
-                        .foregroundStyle(Color.nhFavoriteYellow)
+                        .foregroundStyle(Color.nhSubscribedYellow)
                         .accessibilityLabel(Text("已订阅"))
                 }
                 NHTagLabel(tag: tag, showsCount: true)

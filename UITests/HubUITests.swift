@@ -679,7 +679,7 @@ final class HubUITests: XCTestCase {
 
     /// nhentai 的界面，接口换成一份假数据，走一遍：
     /// 首页出来最新的 → 「热门」的「查看全部」进热门页面、换时间范围 → 设置里用 API Key 登录（不对的有提示）→ 首页滑到底自动取第二页 → 进详情、加收藏
-    /// → 上下滚动读到结尾、右滑回详情并记住看到哪里 → 换成左右翻页、往左翻一页、从中间往右翻回去、
+    /// → 上下滚动读到结尾、右滑回详情并记住看到哪里 → 换成从右往左翻页、从中间往右滑翻一页、往左翻回去、
     /// 从屏幕最左边右滑回详情 → 点标签进标签页、再加一个排除的标签、去掉它 → 收藏夹里有刚收藏的
     /// → 搜索框里打英文、打中文都有联想，选联想填进搜索框再搜 → 浏览历史。
     /// 假数据里没有任何真实内容，所以界面上的文字可以照常记录。
@@ -792,20 +792,21 @@ final class HubUITests: XCTestCase {
         preview.tap()
         XCTAssertTrue(waitUntil(timeout: 20) { progress.exists && progress.label == "1 / 12" }, "从第一张预览进去，进度不是 1 / 12")
         element("nh.reader.mode", in: app).tap()
-        let horizontal = app.buttons["左右翻页"]
-        XCTAssertTrue(horizontal.waitForExistence(timeout: 10), "阅读页右上角的菜单里没有「左右翻页」")
+        let horizontal = app.buttons["从右往左翻页"]
+        XCTAssertTrue(horizontal.waitForExistence(timeout: 10), "阅读页右上角的菜单里没有「从右往左翻页」")
         horizontal.tap()
         settle(1)
-        app.swipeLeft()
-        XCTAssertTrue(waitUntil(timeout: 10) { progress.label == "2 / 12" }, "左右翻页时往左滑，没有翻到第 2 页（现在是 \(progress.label)）")
-        // 从屏幕中间快速右滑（起点远在最左边那一指宽之外）。不用慢慢拖：按页翻的时候拖到一半正好在中线上，翻不翻都有可能。
+        // 从右往左翻：从屏幕中间快速右滑（起点远在最左边那一指宽之外）是下一页。
+        // 不用慢慢拖：按页翻的时候拖到一半正好在中线上，翻不翻都有可能。
         app.swipeRight()
-        XCTAssertTrue(waitUntil(timeout: 10) { progress.label == "1 / 12" }, "左右翻页时从中间往右滑，没有翻回第 1 页")
+        XCTAssertTrue(waitUntil(timeout: 10) { progress.label == "2 / 12" }, "从右往左翻页时往右滑，没有翻到第 2 页（现在是 \(progress.label)）")
         XCTAssertFalse(title.exists, "从中间往右滑应当是翻页，不应该退出阅读页")
+        app.swipeLeft()
+        XCTAssertTrue(waitUntil(timeout: 10) { progress.label == "1 / 12" }, "从右往左翻页时往左滑，没有翻回第 1 页（现在是 \(progress.label)）")
         report("nhentai 的阅读页（左右翻页）", app)
         edgeSwipeBack(in: app)
         XCTAssertTrue(title.waitForExistence(timeout: 20), "左右翻页时从屏幕最左边右滑，没有回到详情页")
-        print("HUBUI|nhentai|左右翻页：往左翻一页、往右翻回来、从最左边右滑返回，都对")
+        print("HUBUI|nhentai|从右往左翻页：往右滑翻到下一页、往左滑翻回来、从最左边右滑返回，都对")
 
         // 标签页。
         var tagSwipes = 0
@@ -818,6 +819,7 @@ final class HubUITests: XCTestCase {
         XCTAssertTrue(taggedFirst.waitForExistence(timeout: 20), "点标签之后没有出现这个标签下的作品")
         let firstCondition = element("nh.condition.0", in: app)
         XCTAssertTrue(firstCondition.waitForExistence(timeout: 10), "标签页上面没有显示当前的条件")
+        XCTAssertTrue(firstCondition.isHittable && element("nh.condition.add", in: app).isHittable, "标签页上的条件和「添加标签」点不到")
         XCTAssertFalse(element("nh.condition.remove.0", in: app).exists, "只有一个条件时不应该能去掉它")
         report("nhentai 的标签页", app)
 

@@ -130,6 +130,8 @@ struct NHReaderView: View {
                     NHReaderPage(url: url(at: index), aspect: pages[index].aspect, index: index)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .containerRelativeFrame([.horizontal, .vertical])
+                        // 页面里面照常从左往右排，只有翻页的方向反过来。
+                        .environment(\.layoutDirection, .leftToRight)
                         .id(index)
                 }
             }
@@ -138,6 +140,8 @@ struct NHReaderView: View {
         .scrollTargetBehavior(.paging)
         .scrollIndicators(.hidden)
         .scrollPosition(id: $position)
+        // 和日本漫画一样从右往左翻：第 1 页在最右边，往右滑是下一页。
+        .environment(\.layoutDirection, .rightToLeft)
         .onTapGesture {
             toggleControls()
         }
@@ -173,6 +177,8 @@ struct NHReaderView: View {
                 )
                 .accessibilityLabel(Text("跳到第几页"))
                 .accessibilityIdentifier("nh.reader.slider")
+                // 从右往左翻页时，进度条也从右往左走。
+                .environment(\.layoutDirection, session.readingMode == .horizontal ? .rightToLeft : .leftToRight)
             }
         }
         .padding(.horizontal, 18)
