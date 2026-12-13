@@ -201,7 +201,10 @@ struct NHHomeView: View {
             HStack {
                 HubSectionTitle("热门")
                 // 最右边一个箭头，点进热门页面。点的范围放大到一指宽。
-                NavigationLink(value: NHRoute.popular) {
+                // 用按钮往导航栈里推，不用 NavigationLink：列表里带 NavigationLink 的一行，系统会在最右边再加一个箭头。
+                Button {
+                    NHSession.shared.homePath.append(.popular)
+                } label: {
                     Image(systemName: "chevron.right")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -366,7 +369,7 @@ struct NHQueryListView: View {
     ///
     /// 以前是放在导航栏下面的一条（`safeAreaInset`），iOS 27 上那一条只剩灰底、里面的东西看不见，所以挪进列表里。
     private var conditionRow: some View {
-        FlowLayout(spacing: 8) {
+        NHFlowLayout(spacing: 8) {
             ForEach(Array(conditions.enumerated()), id: \.element.id) { index, condition in
                 HStack(spacing: 6) {
                     if condition.negated {
@@ -404,14 +407,18 @@ struct NHQueryListView: View {
             Button {
                 showsAddCondition = true
             } label: {
-                Label("添加标签", systemImage: "plus")
-                    .font(.subheadline)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(TintShapeStyle().opacity(0.14), in: Capsule())
+                HStack(spacing: 4) {
+                    Image(systemName: "plus")
+                    Text("添加标签")
+                }
+                .font(.subheadline)
+                .foregroundStyle(.tint)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(TintShapeStyle().opacity(0.14), in: Capsule())
             }
             .buttonStyle(.borderless)
-            .foregroundStyle(.tint)
+            .accessibilityLabel(Text("添加标签"))
             .accessibilityIdentifier("nh.condition.add")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -617,5 +624,52 @@ struct NHPopularView: View {
         case .popularMonth: "本月"
         default: "全部"
         }
+    }
+}
+
+// MARK: - 换行排列
+
+/// 一个挨一个往右排、排不下就换行。每个按它自己想要的大小摆（太宽的才压到一行宽）。
+///
+/// 不用 Pixiv 那边的 `FlowLayout`：它摆的时候给子视图的高度是「不限」，带背景的按钮会被拉得很高。
+struct NHFlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(width: proposal.width ?? .infinity, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let frames = arrange(width: bounds.width, subviews: subviews).frames
+        for (subview, frame) in zip(subviews, frames) {
+            subview.place(
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                proposal: ProposedViewSize(frame.size)
+            )
+        }
+    }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
+        var frames: [CGRect] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+        for subview in subviews {
+            var size = subview.sizeThatFits(.unspecified)
+            if size.width > width {
+                size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            }
+            if x > 0, x + size.width > width {
+                x = 0
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            usedWidth = max(usedWidth, x + size.width)
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+        return (CGSize(width: usedWidth, height: y + lineHeight), frames)
     }
 }

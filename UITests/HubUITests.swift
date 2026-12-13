@@ -819,7 +819,12 @@ final class HubUITests: XCTestCase {
         XCTAssertTrue(taggedFirst.waitForExistence(timeout: 20), "点标签之后没有出现这个标签下的作品")
         let firstCondition = element("nh.condition.0", in: app)
         XCTAssertTrue(firstCondition.waitForExistence(timeout: 10), "标签页上面没有显示当前的条件")
-        XCTAssertTrue(firstCondition.isHittable && element("nh.condition.add", in: app).isHittable, "标签页上的条件和「添加标签」点不到")
+        let addCondition = element("nh.condition.add", in: app)
+        XCTAssertTrue(firstCondition.isHittable && addCondition.isHittable, "标签页上的条件和「添加标签」点不到")
+        // 「添加标签」和条件一样高，不被拉成竖长的一条。
+        print("HUBUI|nhentai|标签页条件的高度：\(Int(firstCondition.frame.height))，「添加标签」：\(Int(addCondition.frame.width))×\(Int(addCondition.frame.height))")
+        XCTAssertLessThan(addCondition.frame.height, firstCondition.frame.height * 1.5, "「添加标签」被拉得比条件高很多")
+        XCTAssertGreaterThan(addCondition.frame.width, addCondition.frame.height * 2, "「添加标签」太窄，字可能没显示出来")
         XCTAssertFalse(element("nh.condition.remove.0", in: app).exists, "只有一个条件时不应该能去掉它")
         report("nhentai 的标签页", app)
 
