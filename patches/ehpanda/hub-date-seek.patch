@@ -1,0 +1,42 @@
+diff --git a/AppPackage/Sources/DateSeekFeature/DateSeekPickerView.swift b/AppPackage/Sources/DateSeekFeature/DateSeekPickerView.swift
+index 948e8dd..e367065 100644
+--- a/AppPackage/Sources/DateSeekFeature/DateSeekPickerView.swift
++++ b/AppPackage/Sources/DateSeekFeature/DateSeekPickerView.swift
+@@ -41,7 +41,8 @@ public struct DateSeekPickerView: View {
+                     )
+                     .datePickerStyle(.graphical)
+                 } footer: {
+-                    Text(.seekAroundDate)
++                    // [Hub] 说清楚怎么跳：原来只写了「跳转到所选日期前后的画廊」，看不出要点哪里。
++                    Text("选好日期后点右上角的「跳转」；也可以用下面的按钮，往较旧或较新的方向跳。")
+                 }
+ 
+                 Section {
+@@ -86,6 +87,17 @@ public struct DateSeekPickerView: View {
+                 ToolbarItem(placement: .cancellationAction) {
+                     Button(role: .cancel, action: dismiss.callAsFunction)
+                 }
++                // [Hub] 右上角的「跳转」：选好日期点它就跳过去。列表是从新到旧排的，所以跳到所选日期、
++                // 往后是更早的画廊（第一页上没有「较新」的方向时也一样）；只能往较新的方向时就往较新的方向。
++                ToolbarItem(placement: .confirmationAction) {
++                    Button {
++                        seekAction(navigation.olderURL != nil ? .older : .newer)
++                    } label: {
++                        Label("跳转", systemImage: "checkmark")
++                    }
++                    .disabled(navigation.olderURL == nil && navigation.newerURL == nil)
++                    .accessibilityIdentifier("hub.dateSeek.confirm")
++                }
+             }
+             .scrollEdgeEffectStyle(.soft, for: .top)
+             .navigationTitle(.RLocalizable.dateSeek)
+@@ -125,7 +137,8 @@ private struct SeekButton: View {
+             .padding(.horizontal, 8)
+         }
+         .buttonBorderShape(.buttonBorder)
+-        .buttonStyle(.glass(.clear))
++        // [Hub] 原来是透明玻璃（.glass(.clear)），放在表单里几乎看不出是按钮，改成带底色的。
++        .buttonStyle(.bordered)
+     }
+ }
+ 

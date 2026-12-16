@@ -1,15 +1,32 @@
 diff --git a/AppPackage/Sources/DetailFeature/DetailView+HeaderSection.swift b/AppPackage/Sources/DetailFeature/DetailView+HeaderSection.swift
-index d8f8ebf..570312a 100644
+index d8f8ebf..f07892c 100644
 --- a/AppPackage/Sources/DetailFeature/DetailView+HeaderSection.swift
 +++ b/AppPackage/Sources/DetailFeature/DetailView+HeaderSection.swift
-@@ -352,7 +352,9 @@ struct HeaderSection: View {
+@@ -341,6 +341,14 @@ struct HeaderSection: View {
+             .accessibilityHidden(true)
+     }
+ 
++    /// [Hub] 上传者：列表里带着就用列表的；收藏夹之类的列表页面上没有上传者，就用详情页解析出来的。
++    private var hubUploader: String {
++        if let uploader = gallery.uploader, !uploader.isEmpty {
++            return uploader
++        }
++        return galleryDetail.uploader
++    }
++
+     private var textColumn: some View {
+         VStack(alignment: .leading) {
+             Button(action: showFullTitleAction) {
+@@ -352,8 +360,10 @@ struct HeaderSection: View {
                      .fixedSize(horizontal: false, vertical: true)
              }
  
 -            Button(gallery.uploader ?? "", action: navigateUploaderAction)
+-                .accessibilityHidden(gallery.uploader?.isEmpty != false)
 +            // [Hub] 上传者的名字：点它照旧是搜这个上传者；长按可以屏蔽、取消屏蔽，
 +            // 改的是站点设置里的「屏蔽的上传者」（见 HubUploaderButton）。
-+            HubUploaderButton(name: gallery.uploader ?? "", action: navigateUploaderAction)
-                 .accessibilityHidden(gallery.uploader?.isEmpty != false)
++            HubUploaderButton(name: hubUploader, action: navigateUploaderAction)
++                .accessibilityHidden(hubUploader.isEmpty)
                  .lineLimit(uploaderLineLimit)
                  .font(.callout)
+                 .foregroundStyle(.secondary)
