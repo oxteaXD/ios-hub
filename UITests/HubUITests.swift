@@ -1255,7 +1255,7 @@ final class HubUITests: XCTestCase {
     }
 
     /// Pixiv 全屏看图（假数据）：多页作品传进来的每一页都是第一页的宽高比，
-    /// 每一页还是要按自己的比例显示，不能被拉变形。长按图片的菜单里能保存图片。
+    /// 每一页还是要按自己的比例显示，不能被拉变形。长按图片的菜单里能保存到本地。
     @MainActor
     func testPixivFullscreenKeepsEachPageAspectRatio() throws {
         let app = makeApp(["-hub.autoEnterLastModule", "NO", "-hub.probe", "pixivFullscreenAspect"])
@@ -1297,12 +1297,12 @@ final class HubUITests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 10) { page.label == "1" }, "在全屏看图里再向右滑，没有翻回第 1 页")
         check(1, expected: 0.75, "和传进去的比例一样的竖图")
 
-        // 长按图片：菜单里有「保存图片」（不点，点了会去要相册权限），翻译也还在。
+        // 长按图片：菜单里有「保存到本地」（不点，点了会去要相册权限），翻译也还在。
         element("pixiv.fullscreen.page.1", in: app).press(forDuration: 1.2)
-        let save = app.buttons["保存图片"]
-        XCTAssertTrue(save.waitForExistence(timeout: 10), "全屏看图长按图片，菜单里没有「保存图片」")
+        let save = app.buttons["保存到本地"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10), "全屏看图长按图片，菜单里没有「保存到本地」")
         XCTAssertTrue(app.buttons["翻译图片"].exists, "全屏看图长按图片，菜单里的「翻译图片」不见了")
-        print("HUBUI|全屏看图|长按图片的菜单里有「保存图片」和「翻译图片」")
+        print("HUBUI|全屏看图|长按图片的菜单里有「保存到本地」和「翻译图片」")
     }
 
     // MARK: 辅助方法

@@ -1,5 +1,5 @@
 diff --git a/Pixiv-SwiftUI/Features/General/IllustDetail/IllustDetailImageSection.swift b/Pixiv-SwiftUI/Features/General/IllustDetail/IllustDetailImageSection.swift
-index d29339b..e28c3f2 100644
+index d29339b..d648384 100644
 --- a/Pixiv-SwiftUI/Features/General/IllustDetail/IllustDetailImageSection.swift
 +++ b/Pixiv-SwiftUI/Features/General/IllustDetail/IllustDetailImageSection.swift
 @@ -24,6 +24,10 @@ struct IllustDetailImageSection: View {
@@ -7,63 +7,61 @@ index d29339b..e28c3f2 100644
      @State private var showTranslation = false
      @State private var translationStore = ImageTranslationStore()
 +    #if os(iOS)
-+    // [Hub] 长按菜单里「保存图片」存完的提示。
++    // [Hub] 长按菜单里「保存到本地」存完的提示。
 +    @Environment(ToastPresenter.self) private var hubToast: ToastPresenter?
 +    #endif
  
      #if os(macOS)
      @State private var isHoveringImage = false
-@@ -71,6 +75,35 @@ struct IllustDetailImageSection: View {
+@@ -71,6 +75,19 @@ struct IllustDetailImageSection: View {
              }
          }
          .contextMenu {
 +            #if os(iOS)
-+            // [Hub] 长按图片可以保存：单图「保存图片」，多图「保存第 N 张」和「保存全部」，动图「保存动图」。
++            // [Hub] 长按图片「保存到本地」：长按的是哪张就存哪张，动图也是这一个（排进下载队列合成）。
 +            // 上游只在右上角「…」里有「保存到相册」，长按只有翻译（见 App/Modules/PixivImageSave.swift）。
-+            if isUgoira {
++            // 竖着一张张排的多图模式里，每张图有自己的长按菜单（见 stripPageItem）。
++            if !isStripMode, isUgoira || !imageURLs.isEmpty {
 +                Button {
-+                    Task {
-+                        await DownloadStore.shared.addUgoiraTask(illust)
-+                        hubToast?.show("已添加到下载队列")
-+                    }
++                    hubSave(page: currentPage)
 +                } label: {
-+                    Label("保存动图", systemImage: "square.and.arrow.down")
++                    Label("保存到本地", systemImage: "square.and.arrow.down")
 +                }
-+            } else if !imageURLs.isEmpty {
-+                Button(action: hubSaveCurrentPage) {
-+                    Label(isMultiPage ? "保存第 \(hubCurrentPageIndex + 1) 张" : "保存图片", systemImage: "square.and.arrow.down")
-+                }
-+                if isMultiPage {
-+                    Button {
-+                        Task {
-+                            await DownloadStore.shared.addTask(illust, quality: userSettingStore.userSetting.downloadQuality)
-+                            hubToast?.show("已添加到下载队列")
-+                        }
-+                    } label: {
-+                        Label("保存全部 \(imageURLs.count) 张", systemImage: "square.and.arrow.down.on.square")
-+                    }
-+                }
++                Divider()
 +            }
-+            Divider()
 +            #endif
              Button(action: translateCurrentImage) {
                  Label("翻译图片", systemImage: "text.bubble")
              }
-@@ -431,6 +464,27 @@ struct IllustDetailImageSection: View {
+@@ -266,6 +283,11 @@ struct IllustDetailImageSection: View {
+             }
+         }
+         .buttonStyle(.plain)
++        #if os(iOS)
++        .contextMenu {
++            hubStripPageMenu(page: page)
++        }
++        #endif
+         .accessibilityLabel(
+             String.localizedStringWithFormat(
+                 String(localized: "第 %lld 页，共 %lld 页"),
+@@ -431,6 +453,56 @@ struct IllustDetailImageSection: View {
              .padding(8)
      }
  
 +    #if os(iOS)
-+    /// [Hub] 长按时正在看的是第几张（0 起）。
-+    private var hubCurrentPageIndex: Int {
-+        imageURLs.indices.contains(currentPage) ? currentPage : 0
-+    }
-+
-+    /// [Hub] 存正在看的这一张：按设置里的「下载画质」取地址，取不到就存屏幕上显示的那张。
-+    private func hubSaveCurrentPage() {
++    /// [Hub] 存长按的那一张：按设置里的「下载画质」取地址，取不到就存屏幕上显示的那张；动图排进下载队列。
++    private func hubSave(page: Int) {
++        if isUgoira {
++            Task {
++                await DownloadStore.shared.addUgoiraTask(illust)
++                hubToast?.show("动图合成好后会保存到本地")
++            }
++            return
++        }
 +        guard !imageURLs.isEmpty else { return }
++        let index = imageURLs.indices.contains(page) ? page : 0
 +        let quality = userSettingStore.userSetting.downloadQuality
-+        let index = hubCurrentPageIndex
 +        let url: String
 +        if isMultiPage {
 +            url = ImageURLHelper.getPageImageURL(from: illust, page: index, quality: quality) ?? imageURLs[index]
@@ -72,20 +70,47 @@ index d29339b..e28c3f2 100644
 +        }
 +        PixivImageSave.saveSingle(urlString: url, toast: hubToast)
 +    }
++
++    /// [Hub] 竖排模式里每张图自己的长按菜单：「保存到本地」存这一张，翻译、解释也是这一张。
++    @ViewBuilder
++    private func hubStripPageMenu(page: Int) -> some View {
++        Button {
++            hubSave(page: page)
++        } label: {
++            Label("保存到本地", systemImage: "square.and.arrow.down")
++        }
++        Divider()
++        Button {
++            guard imageURLs.indices.contains(page) else { return }
++            showTranslation = true
++            Task { await translationStore.translateImage(urlString: imageURLs[page]) }
++        } label: {
++            Label("翻译图片", systemImage: "text.bubble")
++        }
++        if userSettingStore.userSetting.vlmEnabled {
++            Button {
++                guard imageURLs.indices.contains(page) else { return }
++                showTranslation = true
++                Task { await translationStore.explainImage(urlString: imageURLs[page]) }
++            } label: {
++                Label("解释图片", systemImage: "wand.and.stars")
++            }
++        }
++    }
 +    #endif
 +
      private func translateCurrentImage() {
          let url: String
          if imageURLs.indices.contains(currentPage) {
 diff --git a/Pixiv-SwiftUI/Shared/Components/Media/ImageViewer/FullscreenImageView.swift b/Pixiv-SwiftUI/Shared/Components/Media/ImageViewer/FullscreenImageView.swift
-index 877ca15..fd41d7d 100644
+index 877ca15..d4fc906 100644
 --- a/Pixiv-SwiftUI/Shared/Components/Media/ImageViewer/FullscreenImageView.swift
 +++ b/Pixiv-SwiftUI/Shared/Components/Media/ImageViewer/FullscreenImageView.swift
 @@ -34,6 +34,8 @@ struct FullscreenImageView: View {
  
      @State private var showTranslation = false
      @State private var translationStore = ImageTranslationStore()
-+    // [Hub] 长按菜单里「保存图片」存完的提示。
++    // [Hub] 长按菜单里「保存到本地」存完的提示。
 +    @Environment(ToastPresenter.self) private var hubToast: ToastPresenter?
  
      // Zoom state for the current page
@@ -95,12 +120,12 @@ index 877ca15..fd41d7d 100644
                  }
                  .contextMenu {
 +                    // [Hub] 长按保存长按的这一张（屏幕上这张的画质），见 App/Modules/PixivImageSave.swift。
-+                    // 动图（第一页带 ugoiraStore）不在这里存，回详情页长按用「保存动图」。
++                    // 动图（第一页带 ugoiraStore）不在这里存，回详情页长按「保存到本地」。
 +                    if !(page.index == 0 && ugoiraStore != nil) {
 +                        Button {
 +                            PixivImageSave.saveSingle(urlString: page.imageURL, toast: hubToast)
 +                        } label: {
-+                            Label("保存图片", systemImage: "square.and.arrow.down")
++                            Label("保存到本地", systemImage: "square.and.arrow.down")
 +                        }
 +                        Divider()
 +                    }
