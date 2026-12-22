@@ -24,6 +24,9 @@ enum HubProbe {
         case "pixivFullscreenAspect":
             // Pixiv 全屏看图：三页宽高比各不相同，传进去的比例却都一样，看会不会被拉变形。
             return HubPixivProbes.fullscreenAspect()
+        case "pixivTransfer":
+            // Pixiv 动图压缩包的读取：同一份假文件，逐字节读和整块读各要多久，内容对不对。
+            return HubPixivProbes.transfer()
         case "ehFavoriteMark":
             // EhPanda 列表里已收藏画廊的黄色书签。页面本身在 EhPanda 那一侧（bridges/ehpanda）。
             return HubEhPandaProbes.favoriteMark()

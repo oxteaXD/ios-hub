@@ -993,6 +993,21 @@ final class HubUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
     }
 
+    /// Pixiv 动图压缩包的读取：同一份本地假文件，比较上游原来的逐字节读取和现在的整块读取，
+    /// 看是不是真的快了、内容有没有读错。真的动图要登录才看得到，云端测不了网络那一段。
+    @MainActor
+    func testPixivTransferReadsInChunks() throws {
+        let app = makeApp(["-hub.autoEnterLastModule", "NO", "-hub.probe", "pixivTransfer"])
+        app.launch()
+
+        let result = element("probe.pixiv.transfer", in: app)
+        XCTAssertTrue(waitUntil(timeout: 120) { result.exists && result.label.contains("整块读取") }, "没有读到读取速度的自检结果")
+        print("HUBUI|Pixiv 动图读取|\(result.label)")
+        XCTAssertFalse(result.label.contains("不对"), "读取的自检有一项不对，见测试结果里的「Pixiv 动图读取」")
+
+        XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
+    }
+
     /// Pixiv 的颜色预设已经去掉：设置向导的「外观与画质」一步里只剩主题模式，没有「主题强调色」。
     ///
     /// 向导不需要登录，也不联网。这个测试停在向导的最后一步，不点「完成设置」，

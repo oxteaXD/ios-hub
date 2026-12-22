@@ -17,6 +17,72 @@ enum HubPixivProbes {
         FullscreenAspectProbe.prepareImages()
         return AnyView(FullscreenAspectProbe())
     }
+
+    /// 动图压缩包的读取速度：拿一份本地假文件，比较上游原来的逐字节读取和现在的整块读取。
+    static func transfer() -> AnyView {
+        AnyView(TransferProbe())
+    }
+}
+
+/// 读的是本地文件，没有网络的影响，量出来的是代码本身的上限。
+private struct TransferProbe: View {
+    @State private var result = ""
+
+    var body: some View {
+        Text(verbatim: result)
+            .accessibilityIdentifier("probe.pixiv.transfer")
+            .task {
+                do {
+                    result = try await Self.run()
+                } catch {
+                    result = "整块读取：不对，出错了（\(error)）"
+                }
+            }
+    }
+
+    private static func run() async throws -> String {
+        let folder = FileManager.default.temporaryDirectory
+        let source = folder.appendingPathComponent("hub-probe-transfer.bin")
+        let destination = folder.appendingPathComponent("hub-probe-transfer.out")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination)
+        }
+        // 每段长度是质数，不和读取的块大小对齐，少一块、多一块、顺序错了都看得出来。
+        let block = Data((0..<65_521).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ ($0 >> 8)) })
+        var content = Data()
+        while content.count < 2 * 1024 * 1024 {
+            content.append(block)
+        }
+        try content.write(to: source)
+
+        // 上游原来的写法。
+        let clock = ContinuousClock()
+        let byteStart = clock.now
+        let (bytes, _) = try await URLSession.shared.bytes(for: URLRequest(url: source))
+        var byByte = Data()
+        for try await byte in bytes {
+            byByte.append(byte)
+        }
+        let byteTime = byteStart.duration(to: clock.now)
+
+        // 现在的写法，走的就是动图加载用的那个函数。
+        let chunkStart = clock.now
+        let (file, _) = try await NetworkClient.shared.urlSessionDownloadWithByteProgress(
+            from: source,
+            headers: [:],
+            destinationURL: destination
+        )
+        let chunkTime = chunkStart.duration(to: clock.now)
+        let isSame = try Data(contentsOf: file) == content && byByte == content
+
+        return "逐字节读取：\(speed(content.count, byteTime))；整块读取：\(speed(content.count, chunkTime))；"
+            + "整块读取更快：\(chunkTime < byteTime ? "是" : "不对")；内容一致：\(isSame ? "是" : "不对")"
+    }
+
+    private static func speed(_ count: Int, _ time: Duration) -> String {
+        "每秒 \(Int(Double(count) / 1024 / max(time / .seconds(1), 0.000_001))) KB"
+    }
 }
 
 /// 和 Pixiv 插画详情页同样的结构：导航栈里推入一页，页面上下滚动，顶部是左右翻页的图片区。

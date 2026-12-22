@@ -1,0 +1,96 @@
+diff --git a/Pixiv-SwiftUI/Core/Network/Client/NetworkClient.swift b/Pixiv-SwiftUI/Core/Network/Client/NetworkClient.swift
+index d1bea9e..9b69981 100644
+--- a/Pixiv-SwiftUI/Core/Network/Client/NetworkClient.swift
++++ b/Pixiv-SwiftUI/Core/Network/Client/NetworkClient.swift
+@@ -530,7 +530,8 @@ final class NetworkClient {
+             try? fileHandle.close()
+         }
+         let imageSession = usesDirectImageSession ? directImageSession : session
+-        let (bytes, response) = try await imageSession.bytes(for: request)
++        // [Hub] 上游在主线程上一个字节一个字节地取，速度被卡住；改成整块接收。
++        let (chunks, response) = try await PixivChunkedTransfer.start(request, in: imageSession)
+         if let httpResponse = response as? HTTPURLResponse,
+            !(200...299).contains(httpResponse.statusCode) {
+             throw URLSessionHTTPError(
+@@ -578,8 +579,8 @@ final class NetworkClient {
+         var buffer = Data()
+         buffer.reserveCapacity(64 * 1024)
+ 
+-        for try await byte in bytes {
+-            buffer.append(byte)
++        for try await chunk in chunks {
++            buffer.append(chunk)
+             if buffer.count >= 64 * 1024 {
+                 try Task.checkCancellation()
+                 try fileHandle.write(contentsOf: buffer)
+@@ -588,9 +589,10 @@ final class NetworkClient {
+                 buffer.removeAll(keepingCapacity: true)
+             }
+         }
++        // [Hub] 任务被取消时上面的循环会直接结束，不能把没收完的文件当成收完了。
++        try Task.checkCancellation()
+ 
+         if !buffer.isEmpty {
+-            try Task.checkCancellation()
+             try fileHandle.write(contentsOf: buffer)
+             receivedBytes += Int64(buffer.count)
+             onProgress?(receivedBytes, totalBytes)
+diff --git a/Pixiv-SwiftUI/Core/Network/Client/SegmentedDownload.swift b/Pixiv-SwiftUI/Core/Network/Client/SegmentedDownload.swift
+index f7d1385..c2419ba 100644
+--- a/Pixiv-SwiftUI/Core/Network/Client/SegmentedDownload.swift
++++ b/Pixiv-SwiftUI/Core/Network/Client/SegmentedDownload.swift
+@@ -730,12 +730,16 @@ extension NetworkClient {
+             return try finish(probeResult)
+         }
+ 
++        // [Hub] Pixiv 的图片服务器支持分段，但不返回 ETag。上游在这里要求必须有 ETag，动图因此从来没有分段加载过。
++        // 改成和上游加载原图（concurrentDownloadData）一样：Pixiv 图片服务器没有 ETag 也分段。
++        let validator = strongRangeValidator(from: probeResponse)
++        let allowsUnvalidatedRanges = sourceURL.host.map(PixivNetworkConfiguration.isPixivImageHost) ?? false
+         guard probeResponse.statusCode == 206,
+               let initialRange = parseContentRange(probeResponse.value(forHTTPHeaderField: "Content-Range")),
+               initialRange.start == 0,
+               initialRange.end == 0,
+               initialRange.total > minimumParallelDownloadSize,
+-              let validator = strongRangeValidator(from: probeResponse),
++              validator != nil || allowsUnvalidatedRanges,
+               isIdentityEncoded(probeResponse) else {
+             try? FileManager.default.removeItem(at: tempURL)
+             let result = try await urlSessionDownloadWithByteProgress(
+@@ -811,7 +815,7 @@ extension NetworkClient {
+         totalLength: Int64,
+         ranges: [(start: Int64, end: Int64)],
+         workerCount: Int,
+-        validator: PixivDownloadRangeValidator,
++        validator: PixivDownloadRangeValidator?,
+         retryLimit: Int,
+         reportProgress: @escaping @Sendable (Int64, Int64?) -> Void
+     ) async throws {
+@@ -860,14 +864,16 @@ extension NetworkClient {
+         destinationURL: URL,
+         totalLength: Int64,
+         range: (start: Int64, end: Int64),
+-        validator: PixivDownloadRangeValidator,
++        validator: PixivDownloadRangeValidator?,
+         retryLimit: Int,
+         receivedBytes: OSAllocatedUnfairLock<Int64>,
+         reportProgress: @escaping @Sendable (Int64, Int64?) -> Void
+     ) async throws {
+         var rangeHeaders = headers
+         setHeader("bytes=\(range.start)-\(range.end)", named: "Range", in: &rangeHeaders)
+-        setHeader(validator.value, named: "If-Range", in: &rangeHeaders)
++        if let validator {
++            setHeader(validator.value, named: "If-Range", in: &rangeHeaders)
++        }
+         setHeader("identity", named: "Accept-Encoding", in: &rangeHeaders)
+ 
+         let chunkURL = FileManager.default.temporaryDirectory
+@@ -912,7 +918,7 @@ extension NetworkClient {
+         guard let httpResponse = response as? HTTPURLResponse,
+               httpResponse.statusCode == 206,
+               isIdentityEncoded(httpResponse),
+-              httpResponse.value(forHTTPHeaderField: validator.headerName) == validator.value,
++              validator.map({ httpResponse.value(forHTTPHeaderField: $0.headerName) == $0.value }) ?? true,
+               let receivedRange = parseContentRange(httpResponse.value(forHTTPHeaderField: "Content-Range")),
+               receivedRange.start >= range.start,
+               receivedRange.end == range.end,
