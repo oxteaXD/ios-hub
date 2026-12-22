@@ -1,0 +1,51 @@
+diff --git a/Pixiv-SwiftUI/Core/State/Stores/UpdatesStore.swift b/Pixiv-SwiftUI/Core/State/Stores/UpdatesStore.swift
+index 40b33e4..8b012f5 100644
+--- a/Pixiv-SwiftUI/Core/State/Stores/UpdatesStore.swift
++++ b/Pixiv-SwiftUI/Core/State/Stores/UpdatesStore.swift
+@@ -113,7 +113,9 @@ class UpdatesStore {
+                 loadingNextUrlUpdates = nil
+                 return
+             }
+-            self.updates.append(contentsOf: response.illusts.map { $0.toDomain() })
++            // [Hub] 这个列表按条数偏移翻页：翻页前关注的画师发了新作，上一页末尾的作品会在这一页再出现一次。
++            var knownIDs = Set(updates.map(\.id))
++            self.updates.append(contentsOf: response.illusts.map { $0.toDomain() }.filter { knownIDs.insert($0.id).inserted })
+             self.nextUrlUpdates = response.nextUrl
+             loadingNextUrlUpdates = nil
+         } catch {
+diff --git a/Pixiv-SwiftUI/Features/Home/RecommendViewModel.swift b/Pixiv-SwiftUI/Features/Home/RecommendViewModel.swift
+index 352ff69..5ff7dab 100644
+--- a/Pixiv-SwiftUI/Features/Home/RecommendViewModel.swift
++++ b/Pixiv-SwiftUI/Features/Home/RecommendViewModel.swift
+@@ -55,10 +55,12 @@ final class RecommendViewModel {
+         case .illust:
+             filteredIllusts = base.filter { $0.type != "manga" }
+         }
++        // [Hub] 列表里有重复作品时 uniqueKeysWithValues 会让 App 直接崩溃，改成保留第一个。
+         shouldBlurMap = Dictionary(
+-            uniqueKeysWithValues: filteredIllusts.map {
++            filteredIllusts.map {
+                 ($0.id, settingStore.userSetting.shouldBlurIllust($0))
+-            }
++            },
++            uniquingKeysWith: { first, _ in first }
+         )
+     }
+ 
+diff --git a/Pixiv-SwiftUI/Features/Home/UpdatesPage.swift b/Pixiv-SwiftUI/Features/Home/UpdatesPage.swift
+index dbd20f6..4634668 100644
+--- a/Pixiv-SwiftUI/Features/Home/UpdatesPage.swift
++++ b/Pixiv-SwiftUI/Features/Home/UpdatesPage.swift
+@@ -17,9 +17,10 @@ private final class UpdatesFeedProjection {
+         case .manga:
+             filteredUpdates = base.filter { $0.type == "manga" }
+         }
+-        shouldBlurMap = Dictionary(uniqueKeysWithValues: filteredUpdates.map {
++        // [Hub] 列表里有重复作品时 uniqueKeysWithValues 会让 App 直接崩溃，改成保留第一个。
++        shouldBlurMap = Dictionary(filteredUpdates.map {
+             ($0.id, settingStore.userSetting.shouldBlurIllust($0))
+-        })
++        }, uniquingKeysWith: { first, _ in first })
+     }
+ 
+     func shouldBlur(for illust: Illusts) -> Bool {
