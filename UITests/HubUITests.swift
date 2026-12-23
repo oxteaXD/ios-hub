@@ -994,7 +994,7 @@ final class HubUITests: XCTestCase {
     }
 
     /// Pixiv 动图压缩包的读取：同一份本地假文件，比较上游原来的逐字节读取和现在的整块读取，
-    /// 看是不是真的快了、内容有没有读错。真的动图要登录才看得到，云端测不了网络那一段。
+    /// 看是不是真的快了、内容有没有读错；再核对大图分段加载时切的段有没有漏。真的动图要登录才看得到，云端测不了网络那一段。
     @MainActor
     func testPixivTransferReadsInChunks() throws {
         let app = makeApp(["-hub.autoEnterLastModule", "NO", "-hub.probe", "pixivTransfer"])

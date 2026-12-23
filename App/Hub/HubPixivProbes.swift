@@ -77,7 +77,22 @@ private struct TransferProbe: View {
         let isSame = try Data(contentsOf: file) == content && byByte == content
 
         return "逐字节读取：\(speed(content.count, byteTime))；整块读取：\(speed(content.count, chunkTime))；"
-            + "整块读取更快：\(chunkTime < byteTime ? "是" : "不对")；内容一致：\(isSame ? "是" : "不对")"
+            + "整块读取更快：\(chunkTime < byteTime ? "是" : "不对")；内容一致：\(isSame ? "是" : "不对")；"
+            + "大图切片没有漏：\(segmentsCoverEverything() ? "是" : "不对")"
+    }
+
+    /// 各种大小的文件切出来的段，都应该从头到尾首尾相连，既不漏也不重叠。超过 16 MB 的是原来会漏的。
+    private static func segmentsCoverEverything() -> Bool {
+        let segment: Int64 = 1024 * 1024
+        let totals: [Int64] = [1, segment, segment + 1, 16 * segment, 16 * segment + 1, 33 * segment - 7, 100 * segment]
+        return totals.allSatisfy { total in
+            var next: Int64 = 0
+            for range in PixivImageSegments.ranges(totalLength: total, segmentSize: segment) {
+                guard range.start == next, range.end >= range.start, range.end - range.start < segment else { return false }
+                next = range.end + 1
+            }
+            return next == total
+        }
     }
 
     private static func speed(_ count: Int, _ time: Duration) -> String {

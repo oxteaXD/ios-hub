@@ -1,0 +1,21 @@
+diff --git a/Pixiv-SwiftUI/Core/Network/Client/SegmentedDownload.swift b/Pixiv-SwiftUI/Core/Network/Client/SegmentedDownload.swift
+index f7d1385..9238cd4 100644
+--- a/Pixiv-SwiftUI/Core/Network/Client/SegmentedDownload.swift
++++ b/Pixiv-SwiftUI/Core/Network/Client/SegmentedDownload.swift
+@@ -418,13 +418,9 @@ extension NetworkClient {
+         }
+ 
+         let totalLength = initialRange.total
+-        let chunkCount = min(safeConcurrency * 2, Int((totalLength - 1) / downloadRangeSize + 1))
+-        let ranges = (0..<chunkCount).map { index -> (start: Int64, end: Int64) in
+-            let start = Int64(index) * downloadRangeSize
+-            let end = min(totalLength - 1, start + downloadRangeSize - 1)
+-            return (start, end)
+-        }
+-        let workerCount = min(safeConcurrency, chunkCount)
++        // [Hub] 上游限制了段数，超过「线程数 × 2」MB 的图片后面那一截没有取，留成了空白；改成按文件大小切满。
++        let ranges = PixivImageSegments.ranges(totalLength: totalLength, segmentSize: downloadRangeSize)
++        let workerCount = min(safeConcurrency, ranges.count)
+         let requestID = UUID()
+         let initialWorkerLimit = await PixivSegmentedDownloadLimiter.shared.register(
+             requestID: requestID,
