@@ -1,0 +1,166 @@
+diff --git a/AppPackage/Sources/AppFeature/View/Library/LibraryView.swift b/AppPackage/Sources/AppFeature/View/Library/LibraryView.swift
+index 50b9a16..82ff792 100644
+--- a/AppPackage/Sources/AppFeature/View/Library/LibraryView.swift
++++ b/AppPackage/Sources/AppFeature/View/Library/LibraryView.swift
+@@ -129,7 +129,8 @@ private struct LibraryCategoriesList: View {
+             }
+ 
+             Section(isExpanded: $store.isFavoritesExpanded) {
+-                ForEach(-1..<10, id: \.self) { index in
++                // [Hub] 最前面多一个本地收藏。
++                ForEach([HubLocalFavorites.folderIndex] + Array(-1..<10), id: \.self) { index in
+                     NavigationLink(value: LibraryGroup.favorites(index)) {
+                         Label(favoritesStore.user.getFavoriteCategory(index: index), systemSymbol: .heart)
+                     }
+diff --git a/AppPackage/Sources/AppModels/Persistent/User.swift b/AppPackage/Sources/AppModels/Persistent/User.swift
+index 20f2235..0ae6cc3 100644
+--- a/AppPackage/Sources/AppModels/Persistent/User.swift
++++ b/AppPackage/Sources/AppModels/Persistent/User.swift
+@@ -41,6 +41,8 @@ public struct User: Codable, Equatable, Sendable, SchemaVersioned {
+     public var favoriteCategories: [Int: String]?
+ 
+     public func getFavoriteCategory(index: Int) -> String {
++        // [Hub] 本地收藏不是网站的收藏夹，名字固定。
++        if index == HubLocalFavorites.folderIndex { return HubLocalFavorites.folderName }
+         guard index != -1 else { return String(localized: .favoriteCategoryAll) }
+         let defaultCategory = String(localized: .favoriteCategoryDefault(index: index))
+         let category = favoriteCategories?[index] ?? defaultCategory
+diff --git a/AppPackage/Sources/DetailFeature/DetailView+HeaderSection.swift b/AppPackage/Sources/DetailFeature/DetailView+HeaderSection.swift
+index d8f8ebf..402d82a 100644
+--- a/AppPackage/Sources/DetailFeature/DetailView+HeaderSection.swift
++++ b/AppPackage/Sources/DetailFeature/DetailView+HeaderSection.swift
+@@ -19,6 +19,8 @@ struct HeaderSection: View {
+ 
+     let gallery: Gallery
+     let galleryDetail: GalleryDetail
++    /// [Hub] 详情页上的全部标签，加进本地收藏时一起存。
++    var hubTags: [GalleryTag] = []
+     let downloadBadge: DownloadBadge?
+     let downloadNeedsRepair: Bool
+     let downloadFolders: [String]
+@@ -189,40 +191,13 @@ struct HeaderSection: View {
+             .frame(width: actionIconButtonSize, height: actionIconButtonSize)
+             .contentShape(.circle)
+     }
++    // [Hub] 换成自己的爱心按钮：菜单第一行是本地收藏，下面是网站的收藏夹（见 HubFavoriteButton）。
+     private var favoriteButton: some View {
+-        Menu {
+-            ForEach(0..<10) { index in
+-                Button(user.getFavoriteCategory(index: index)) { favorAction(index) }
+-            }
+-        } label: {
+-            // The title is the menu's VoiceOver label and its Voice Control name; the heart alone
+-            // had neither. The favourited state is the overlaid `Label` below, swapped in by
+-            // visibility, so the state travels as which control is present, not as label text.
+-            Label(.accessibilityAddToFavorites, systemSymbol: .heart)
+-                .labelStyle(.iconOnly)
+-                .font(actionIconFont)
+-                .frame(width: actionIconButtonSize, height: actionIconButtonSize)
+-        }
+-        .animation(.default) {
+-            $0.visible(!galleryDetail.isFavorited)
+-        }
+-        .overlay {
+-            Button(action: unfavorAction) {
+-                Label(.favorited, systemSymbol: .heartFill)
+-                    .labelStyle(.iconOnly)
+-                    .font(actionIconFont)
+-                    .frame(width: actionIconButtonSize, height: actionIconButtonSize)
+-            }
+-            .accessibilityLabel(.accessibilityRemoveFromFavorites)
+-            .accessibilityAddTraits(.isSelected)
+-            .animation(.default) {
+-                $0.visible(galleryDetail.isFavorited)
+-            }
+-        }
+-        .buttonStyle(.glass(.regular.interactive()))
+-        .buttonBorderShape(.circle)
+-        .tint(.accentColor)
+-        .disabled(!didLogin)
++        HubFavoriteButton(
++            gallery: gallery, detail: galleryDetail, tags: hubTags, didLogin: didLogin, user: user,
++            iconFont: actionIconFont, iconSize: actionIconButtonSize,
++            favorAction: favorAction, unfavorAction: unfavorAction
++        )
+     }
+     private var readButton: some View {
+         Button(action: navigateReadingAction) {
+diff --git a/AppPackage/Sources/DetailFeature/DetailView.swift b/AppPackage/Sources/DetailFeature/DetailView.swift
+index 41e17c1..efd9d17 100644
+--- a/AppPackage/Sources/DetailFeature/DetailView.swift
++++ b/AppPackage/Sources/DetailFeature/DetailView.swift
+@@ -79,6 +79,7 @@ private extension DetailView {
+                 HeaderSection(
+                     gallery: store.gallery,
+                     galleryDetail: store.galleryDetail ?? .empty,
++                    hubTags: store.galleryTags,
+                     downloadBadge: store.downloadBadge,
+                     downloadNeedsRepair: store.downloadNeedsRepair,
+                     downloadFolders: store.downloadFolders,
+diff --git a/AppPackage/Sources/FavoritesFeature/FavoritesReducer.swift b/AppPackage/Sources/FavoritesFeature/FavoritesReducer.swift
+index 42cf303..45c0b7a 100644
+--- a/AppPackage/Sources/FavoritesFeature/FavoritesReducer.swift
++++ b/AppPackage/Sources/FavoritesFeature/FavoritesReducer.swift
+@@ -238,6 +238,13 @@ public struct FavoritesReducer: Sendable {
+             case .onNotLoginViewButtonTapped:
+                 return .none
+ 
++            // [Hub] 本地收藏不联网，列表自己读本机的数据；快速搜索选中的关键词要填进搜索框。
++            case .fetchGalleries(let keyword, _) where state.favoritesIndex == HubLocalFavorites.folderIndex:
++                if let keyword {
++                    state.keyword = keyword
++                }
++                return .none
++
+             case .fetchGalleries(let keyword, let sortOrder):
+                 guard state.loadingState != .loading else { return .none }
+                 state.rawLoadingState[state.favoritesIndex] = .loading
+diff --git a/AppPackage/Sources/FavoritesFeature/FavoritesView.swift b/AppPackage/Sources/FavoritesFeature/FavoritesView.swift
+index 46446d8..1dead7b 100644
+--- a/AppPackage/Sources/FavoritesFeature/FavoritesView.swift
++++ b/AppPackage/Sources/FavoritesFeature/FavoritesView.swift
+@@ -84,8 +84,24 @@ public struct FavoritesView: View {
+         }
+     }
+ 
++    /// [Hub] 选中的是不是本地收藏。
++    private var hubIsLocal: Bool { store.favoritesIndex == HubLocalFavorites.folderIndex }
++
++    /// [Hub] 本地收藏的排序，存在本机，和网站的排序分开。
++    private var hubLocalSortOrder: Binding<FavoritesSortOrder?> {
++        Binding {
++            HubLocalFavorites.shared.sortOrder
++        } set: { order in
++            if let order { HubLocalFavorites.shared.sortOrder = order }
++        }
++    }
++
+     @ContentBuilder private var content: some View {
+-        if didLogin {
++        if hubIsLocal {
++            // [Hub] 本地收藏不用登录。
++            HubLocalFavoritesList(store: store)
++                .transition(.opacity)
++        } else if didLogin {
+             GalleryList(
+                 displayMode: store.setting.galleryListPresentation[.favorites],
+                 showsGridRating: false,
+@@ -135,7 +151,7 @@ public struct FavoritesView: View {
+         }
+         ToolbarItem(placement: .topBarTrailing) {
+             Menu {
+-                Picker(selection: $store.sortOrder.sending(\.selectSortOrder)) {
++                Picker(selection: hubIsLocal ? hubLocalSortOrder : $store.sortOrder.sending(\.selectSortOrder)) {
+                     ForEach(FavoritesSortOrder.allCases) { order in
+                         Text(order.value).tag(Optional(order))
+                     }
+@@ -151,7 +167,8 @@ public struct FavoritesView: View {
+         ToolbarOverflowMenu {
+             if showsCategoryControls {
+                 Picker(.RLocalizable.favorites, selection: $store.favoritesIndex.sending(\.setFavoritesIndex)) {
+-                    ForEach(-1..<10, id: \.self) { index in
++                    // [Hub] 最前面多一个本地收藏。
++                    ForEach([HubLocalFavorites.folderIndex] + Array(-1..<10), id: \.self) { index in
+                         Text(store.user.getFavoriteCategory(index: index)).tag(index)
+                     }
+                 }

@@ -57,5 +57,11 @@ public enum HubEhPandaProbes {
     public static func myTags() -> AnyView {
         AnyView(HubMyTagsProbeView(selfCheck: { await HubMyTagsSelfCheck.run() }))
     }
+
+    /// 本地收藏的测试页面：两个假画廊的爱心按钮，下面是真的收藏页。
+    @MainActor
+    public static func localFavorites() -> AnyView {
+        AnyView(HubLocalFavoritesProbeView())
+    }
 }
 #endif

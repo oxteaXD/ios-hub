@@ -33,6 +33,9 @@ enum HubProbe {
         case "ehMyTags":
             // EhPanda 长按标签的「订阅」「屏蔽」和「我的标签」列表，接的是假站点。页面本身在 EhPanda 那一侧。
             return HubEhPandaProbes.myTags()
+        case "ehLocalFavorites":
+            // EhPanda 的本地收藏：爱心菜单、收藏页里的「本地收藏」。页面本身在 EhPanda 那一侧。
+            return HubEhPandaProbes.localFavorites()
         case "bikaFlow":
             // 哔咔的界面，接口换成假数据，从登录页开始。
             return BikaProbe.flow()

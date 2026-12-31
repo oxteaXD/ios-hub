@@ -33,8 +33,9 @@ private struct HubFavoriteRibbonModifier: ViewModifier {
     let width: CGFloat
 
     func body(content: Content) -> some View {
-        // 读了 HubFavorites，所以收藏状态一变（比如在详情页点了收藏再回来），这里会自己重画。
-        let isFavorited = isEnabled && HubFavorites.shared.contains(gid)
+        // 网站收藏、本地收藏都算。读了这两份记录，所以收藏状态一变（比如在详情页点了收藏再回来），这里会自己重画。
+        let isFavorited = isEnabled
+            && (HubFavorites.shared.contains(gid) || HubLocalFavorites.shared.contains(gid))
         content
             .overlay(alignment: alignment) {
                 if isFavorited {

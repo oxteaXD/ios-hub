@@ -318,6 +318,80 @@ final class HubUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
     }
 
+    /// EhPanda 的本地收藏：先过一遍存取和搜索的自检；再在收藏页的「更多」菜单里选「本地收藏」（没登录也能用），
+    /// 然后点两个假画廊的爱心，看菜单里有什么、收藏了的出现在列表里、网站收藏和本地收藏互不影响、取消之后从列表里消失。
+    @MainActor
+    func testEhPandaLocalFavorites() throws {
+        let app = makeApp(["-hub.autoEnterLastModule", "NO", "-hub.probe", "ehLocalFavorites"])
+        app.launch()
+
+        let selfCheck = element("probe.localFavorites.selfCheck", in: app)
+        XCTAssertTrue(waitUntil(timeout: 90) { selfCheck.exists && selfCheck.label.contains("=") }, "没有读到本地收藏的自检结果")
+        print("HUBUI|EhPanda 本地收藏|\(selfCheck.label)")
+        XCTAssertFalse(selfCheck.label.contains("=否"), "本地收藏的自检有一项不对，见测试结果里的「EhPanda 本地收藏」")
+        settle(2)
+
+        // 收藏页右上角的「更多」菜单里选「本地收藏」。
+        let folder = app.buttons["本地收藏"]
+        for button in app.navigationBars.buttons.allElementsBoundByIndex.reversed() where button.isHittable {
+            button.tap()
+            if folder.waitForExistence(timeout: 4) { break }
+            // 收藏夹那一组也可能收在子菜单里，再点进去一层。
+            let submenu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "收藏")).allElementsBoundByIndex
+                .first { $0.isHittable && !$0.identifier.hasPrefix("probe.") }
+            if let submenu {
+                submenu.tap()
+                if folder.waitForExistence(timeout: 4) { break }
+            }
+            // 点开的不是这个菜单，点空白处收起来。
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+            settle(1)
+        }
+        XCTAssertTrue(folder.exists, "收藏页的菜单里没有「本地收藏」")
+        folder.tap()
+        XCTAssertTrue(app.staticTexts["还没有本地收藏"].waitForExistence(timeout: 15), "选了「本地收藏」之后没有显示空的本地收藏")
+        print("HUBUI|EhPanda 本地收藏|没登录，在菜单里选「本地收藏」：显示的是空的本地收藏")
+
+        func heart(_ gid: String) -> XCUIElement { element("probe.localFavorites.heart.\(gid)", in: app) }
+        func row(_ gid: String) -> XCUIElement { element("gallery-list-item-\(gid)", in: app) }
+        func site(_ gid: String) -> String { element("probe.localFavorites.site.\(gid)", in: app).label }
+        func choose(_ title: String, on gid: String) {
+            heart(gid).tap()
+            XCTAssertTrue(app.buttons[title].waitForExistence(timeout: 10), "爱心菜单里没有「\(title)」")
+            app.buttons[title].tap()
+            settle(1)
+        }
+
+        // 甲：没登录，菜单里只有本地收藏。
+        heart("9100001").tap()
+        XCTAssertTrue(app.buttons["本地收藏"].waitForExistence(timeout: 10), "爱心菜单里没有「本地收藏」")
+        XCTAssertFalse(app.buttons["测试收藏夹零"].exists, "没登录时，爱心菜单里不应该有网站的收藏夹")
+        app.buttons["本地收藏"].tap()
+        XCTAssertTrue(row("9100001").waitForExistence(timeout: 15), "加进本地收藏的画廊没有出现在列表里")
+        print("HUBUI|EhPanda 本地收藏|没登录，点爱心选「本地收藏」：出现在列表里")
+
+        // 乙：登录了，两边都收藏，再先后取消。
+        choose("测试收藏夹零", on: "9100002")
+        XCTAssertEqual(site("9100002"), "网站收藏夹 0", "选了网站的收藏夹之后没有收藏到网站")
+        XCTAssertFalse(row("9100002").exists, "只收藏到网站的画廊不应该出现在本地收藏里")
+        choose("本地收藏", on: "9100002")
+        XCTAssertTrue(row("9100002").waitForExistence(timeout: 15), "已经在网站收藏了的画廊，没能再加进本地收藏")
+        XCTAssertEqual(site("9100002"), "网站收藏夹 0", "加进本地收藏之后，网站的收藏不应该变")
+        choose("取消网站收藏", on: "9100002")
+        XCTAssertEqual(site("9100002"), "网站没收藏", "点「取消网站收藏」之后网站的收藏还在")
+        XCTAssertTrue(row("9100002").exists, "取消网站收藏之后，本地收藏不应该跟着没了")
+        choose("取消本地收藏", on: "9100002")
+        XCTAssertTrue(waitUntil(timeout: 15) { !row("9100002").exists }, "取消本地收藏之后还在列表里")
+        XCTAssertTrue(row("9100001").exists, "取消一个之后，另一个也没了")
+        print("HUBUI|EhPanda 本地收藏|网站收藏和本地收藏互不影响，取消之后从列表里消失")
+
+        // 收拾干净，别留给下一次。
+        choose("取消本地收藏", on: "9100001")
+        XCTAssertTrue(app.staticTexts["还没有本地收藏"].waitForExistence(timeout: 15), "全部取消之后没有回到空的本地收藏")
+
+        XCTAssertEqual(app.state, .runningForeground, "测试结束时 App 应该仍在前台运行")
+    }
+
     /// 长按详情页里的标签可以订阅、屏蔽（写进账号的「我的标签」，和网页、安卓端是同一份）。
     /// 真站点要登录，测试到不了；这里用测试页面：两个假标签，接的是记在内存里的假站点。
     /// 先看自检（解析、交给站点的表单、改动、存盘、筛选），再真正长按、点菜单，看标签上的标记跟着变；
